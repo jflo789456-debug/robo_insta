@@ -277,7 +277,11 @@ async function sendOutboundDM(contact, msgData, context = {}) {
     if (zButtons.length > 0) payload.buttons = zButtons;
 
     if (context.commentId && context.postId) {
-      await zernioPost(`/inbox/comments/${context.postId}/${context.commentId}/private-reply`, payload);
+      const prRes = await zernioPost(`/inbox/comments/${context.postId}/${context.commentId}/private-reply`, payload);
+      if (!prRes.ok && (context.conversationId || contact.zernioConversationId)) {
+        const convId = context.conversationId || contact.zernioConversationId;
+        await zernioPost(`/inbox/conversations/${convId}/messages`, payload);
+      }
     } else if (context.conversationId || contact.zernioConversationId) {
       const convId = context.conversationId || contact.zernioConversationId;
       await zernioPost(`/inbox/conversations/${convId}/messages`, payload);
