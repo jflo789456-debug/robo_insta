@@ -113,7 +113,7 @@ app.post('/api/zernio/webhook', async (req, res) => {
         firstName: author.name || author.username || '',
         text: comment.text || comment.message || '',
         commentId: String(comment.id || comment.commentId || ''),
-        postId: String(comment.postId || data.postId || comment.mediaId || ''),
+        postId: String(comment.postId || data.postId || comment.mediaId || comment.post?.id || data.post?.id || ''),
         eventId: comment.id ? `zernio_comment:${comment.id}` : ''
       });
       return;
