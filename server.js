@@ -141,6 +141,7 @@ app.get('/webhook', (req, res) => {
 
 app.post('/webhook', async (req, res) => {
   res.sendStatus(200);
+  console.log('📥 Webhook Meta:', JSON.stringify(req.body));
   if (state.mode !== 'production') return;
 
   try {
@@ -199,7 +200,7 @@ async function processMetaMessaging(msgEvent) {
   await handleIncomingEvent({
     type: isStory ? 'story' : 'dm',
     senderId,
-    text: msgEvent?.message?.text || '',
+    text: msgEvent?.message?.text || msgEvent?.postback?.title || '',
     payload: msgEvent?.message?.quick_reply?.payload || msgEvent?.postback?.payload || '',
     refParam: msgEvent?.referral?.ref || '',
     eventId: msgEvent?.message?.mid ? `msg:${msgEvent.message.mid}` : ''
