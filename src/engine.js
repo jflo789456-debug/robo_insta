@@ -125,7 +125,11 @@ async function metaPost(endpoint, body) {
     ? 'https://graph.instagram.com/v21.0'
     : 'https://graph.facebook.com/v21.0';
   const url = `${apiBase}/${endpoint}?access_token=${encodeURIComponent(META_ACCESS_TOKEN)}`;
-  return postJson(url, body);
+  const res = await postJson(url, body);
+  if (!res.ok) {
+    addLog('meta_error', `Erro Meta API em ${endpoint} (HTTP ${res.status})`, res.data);
+  }
+  return res;
 }
 
 function getDeliveryEngine() {
@@ -276,11 +280,22 @@ async function sendOutboundDM(contact, msgData, context = {}) {
       });
     }
 
-    const urlButtons = buttons.filter(b => b.type === 'url' && /^https?:\/\//i.test(b.url));
-    const flowButtons = buttons.filter(b => b.type !== 'url');
+    const templateButtons = buttons.slice(0, 3).map(b => {
+      const title = String(b.title || 'Opção').slice(0, 20);
+      if (b.type === 'url' && /^https?:\/\//i.test(b.url)) {
+        return { type: 'web_url', url: b.url, title };
+      }
+      return {
+        type: 'postback',
+        title,
+        payload: b.type === 'flow' && b.targetFlowId
+          ? `GOTO_FLOW:${b.targetFlowId}`
+          : `FLOW_NODE:${context.flowId || ''}:${b.nextNodeId || ''}`
+      };
+    });
 
-    if (urlButtons.length > 0) {
-      await metaPost(senderEndpoint, {
+    if (templateButtons.length > 0) {
+      const payload = {
         recipient: recipientObj,
         message: {
           attachment: {
@@ -288,41 +303,38 @@ async function sendOutboundDM(contact, msgData, context = {}) {
             payload: {
               template_type: 'button',
               text: (text || 'Escolha uma opção:').slice(0, 640),
-              buttons: urlButtons.slice(0, 3).map(b => ({
-                type: 'web_url',
-                url: b.url,
-                title: String(b.title || 'Abrir').slice(0, 20)
-              }))
+              buttons: templateButtons
             }
           }
         }
-      });
-    } else if (text || flowButtons.length > 0 || quickReplies.length > 0) {
+      };
+      if (quickReplies.length > 0) {
+        payload.message.quick_replies = quickReplies.slice(0, 13).map(q => ({
+          content_type: 'text',
+          title: String(q.title || 'Opção').slice(0, 20),
+          payload: `FLOW_NODE:${context.flowId || ''}:${q.nextNodeId || ''}`
+        }));
+      }
+      const metaRes = await metaPost(senderEndpoint, payload);
+      if (!metaRes.ok && context.commentId && contact.id) {
+        await metaPost(senderEndpoint, { ...payload, recipient: { id: contact.id } });
+      }
+    } else if (text || quickReplies.length > 0) {
       const payload = {
         recipient: recipientObj,
         message: { text: text || 'Escolha uma opção:' }
       };
-      const allQuick = [
-        ...flowButtons.map(b => ({
-          title: b.title,
-          payload: b.type === 'flow' && b.targetFlowId
-            ? `GOTO_FLOW:${b.targetFlowId}`
-            : `FLOW_NODE:${context.flowId || ''}:${b.nextNodeId || ''}`
-        })),
-        ...quickReplies.map(q => ({
-          title: q.title,
-          payload: `FLOW_NODE:${context.flowId || ''}:${q.nextNodeId || ''}`
-        }))
-      ].slice(0, 13);
-
-      if (allQuick.length > 0) {
-        payload.message.quick_replies = allQuick.map(q => ({
+      if (quickReplies.length > 0) {
+        payload.message.quick_replies = quickReplies.slice(0, 13).map(q => ({
           content_type: 'text',
           title: String(q.title || 'Opção').slice(0, 20),
-          payload: q.payload
+          payload: `FLOW_NODE:${context.flowId || ''}:${q.nextNodeId || ''}`
         }));
       }
-      await metaPost(senderEndpoint, payload);
+      const metaRes = await metaPost(senderEndpoint, payload);
+      if (!metaRes.ok && context.commentId && contact.id) {
+        await metaPost(senderEndpoint, { ...payload, recipient: { id: contact.id } });
+      }
     }
   }
   persistState();
@@ -504,8 +516,21 @@ async function executeFlow(contact, flowId, startNodeId = '', context = {}) {
     }
 
     if (node.type === 'message') {
+      const flowBtns = (node.data?.buttons || []).filter(b => b.type !== 'url');
+      const flowQrs = node.data?.quickReplies || [];
+      if (flowBtns.length > 0 || flowQrs.length > 0) {
+        contact.pendingButtons = {
+          flowId: flow.id,
+          options: [
+            ...flowBtns.map(b => ({ title: interpolateText(b.title, contact), type: b.type, nextNodeId: b.nextNodeId, targetFlowId: b.targetFlowId })),
+            ...flowQrs.map(q => ({ title: interpolateText(q.title, contact), type: 'next', nextNodeId: q.nextNodeId, targetFlowId: '' }))
+          ]
+        };
+      } else {
+        contact.pendingButtons = null;
+      }
       await sendOutboundDM(contact, node.data || {}, { ...context, flowId: flow.id });
-      const hasInteractiveButtons = (node.data?.buttons || []).some(b => b.type !== 'url') || (node.data?.quickReplies || []).length > 0;
+      const hasInteractiveButtons = flowBtns.length > 0 || flowQrs.length > 0;
       if (hasInteractiveButtons && !node.nextNodeId) {
         break;
       }
@@ -688,12 +713,14 @@ async function handleIncomingEvent(event) {
   const payload = String(event.payload || '');
   if (payload.startsWith('FLOW_NODE:')) {
     const [, fId, nId] = payload.split(':');
+    contact.pendingButtons = null;
     recordMessage(contact, 'contact', text || '[Botão]', 'dm');
     await executeFlow(contact, fId, nId, { ...context, allowInactive: true });
     return { matched: true, trace, contact };
   }
   if (payload.startsWith('GOTO_FLOW:')) {
     const targetFlowId = payload.replace('GOTO_FLOW:', '');
+    contact.pendingButtons = null;
     recordMessage(contact, 'contact', text || '[Botão]', 'dm');
     await executeFlow(contact, targetFlowId, '', { ...context, allowInactive: true });
     return { matched: true, trace, contact };
@@ -704,6 +731,27 @@ async function handleIncomingEvent(event) {
   if (contact.botPaused && !event.simulate) {
     addLog('dm', `DM de @${username} (Bot pausado para atendimento humano)`);
     return { matched: false, paused: true, trace, contact };
+  }
+
+  // Pending Buttons fallback (when user types button title or number instead of tapping quick_reply)
+  if (contact.pendingButtons && Array.isArray(contact.pendingButtons.options) && contact.pendingButtons.options.length > 0 && text) {
+    const clean = text.toLowerCase();
+    const opts = contact.pendingButtons.options;
+    let chosen = opts.find(o => o.title.toLowerCase() === clean || clean.includes(o.title.toLowerCase()));
+    if (!chosen && /^[1-9]$/.test(clean)) {
+      chosen = opts[Number(clean) - 1];
+    }
+    if (chosen) {
+      const fId = contact.pendingButtons.flowId;
+      contact.pendingButtons = null;
+      persistState();
+      if (chosen.type === 'flow' && chosen.targetFlowId) {
+        await executeFlow(contact, chosen.targetFlowId, '', { ...context, allowInactive: true });
+      } else if (chosen.nextNodeId) {
+        await executeFlow(contact, fId, chosen.nextNodeId, { ...context, allowInactive: true });
+      }
+      return { matched: true, buttonTextMatched: chosen.title, trace, contact };
+    }
   }
 
   // User Input awaiting reply
