@@ -3,471 +3,645 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>InstaFlow Studio — Automação Oficial Instagram</title>
+  <title>InstaFlow — Automação Instagram</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    .canvas-grid {
+      background-color: #f8fafc;
+      background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+      background-size: 20px 20px;
+    }
+    .flow-node {
+      transition: box-shadow 0.15s ease;
+    }
+    .flow-node.selected {
+      box-shadow: 0 0 0 2px #4f46e5, 0 10px 25px -5px rgba(79, 70, 229, 0.25);
+    }
+  </style>
 </head>
 <body class="bg-slate-50 text-slate-800 antialiased">
-  <div class="min-h-screen flex">
-    <!-- Sidebar -->
-    <aside id="sidebar" class="w-64 bg-white border-r border-slate-200 hidden md:flex flex-col p-4 gap-2">
-      <div class="px-3 py-2 mb-2">
-        <div class="text-lg font-bold bg-gradient-to-r from-pink-600 to-purple-600 bg-clip-text text-transparent">
-          InstaFlow Studio
+
+  <!-- LOGIN SCREEN -->
+  <div id="loginScreen" class="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-slate-900 via-indigo-950 to-purple-950">
+    <div class="w-full max-w-md bg-white rounded-3xl shadow-2xl p-8 space-y-6">
+      <div class="text-center space-y-2">
+        <div class="w-12 h-12 rounded-2xl bg-gradient-to-tr from-pink-600 via-purple-600 to-indigo-600 text-white font-bold text-xl flex items-center justify-center mx-auto shadow-lg">
+          IF
         </div>
-        <p class="text-xs text-slate-400">Automação Oficial Instagram</p>
+        <h1 id="loginBrandTitle" class="text-2xl font-bold text-slate-900">InstaFlow</h1>
+        <p class="text-sm text-slate-500">Acesso pessoal à sua central de automação</p>
       </div>
-      <button onclick="showTab('overview')" data-tab="overview" class="nav-btn text-left px-3 py-2.5 rounded-xl font-medium text-sm bg-purple-50 text-purple-700">Visão Geral</button>
-      <button onclick="showTab('automations')" data-tab="automations" class="nav-btn text-left px-3 py-2.5 rounded-xl font-medium text-sm text-slate-600 hover:bg-slate-100">Gatilhos (Posts, Stories & DM)</button>
-      <button onclick="showTab('flows')" data-tab="flows" class="nav-btn text-left px-3 py-2.5 rounded-xl font-medium text-sm text-slate-600 hover:bg-slate-100">Fluxos na DM</button>
-      <button onclick="showTab('broadcast')" data-tab="broadcast" class="nav-btn text-left px-3 py-2.5 rounded-xl font-medium text-sm text-slate-600 hover:bg-slate-100">Disparo em Massa (24h)</button>
-      <button onclick="showTab('simulator')" data-tab="simulator" class="nav-btn text-left px-3 py-2.5 rounded-xl font-medium text-sm text-slate-600 hover:bg-slate-100">Simulador</button>
+
+      <form onsubmit="handleLogin(event)" class="space-y-4">
+        <div>
+          <label class="text-xs font-semibold text-slate-600">Usuário ou E-mail</label>
+          <input id="loginUser" type="text" required placeholder="seu@email.com" class="mt-1 w-full rounded-xl border border-slate-200 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        </div>
+        <div>
+          <label class="text-xs font-semibold text-slate-600">Senha</label>
+          <input id="loginPass" type="password" required placeholder="••••••••" class="mt-1 w-full rounded-xl border border-slate-200 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        </div>
+        <p id="loginError" class="text-xs text-red-600 font-medium hidden"></p>
+        <button type="submit" class="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm shadow-md transition">
+          Entrar no Painel
+        </button>
+      </form>
+      <p class="text-[11px] text-center text-slate-400">
+        Uso exclusivo pessoal • Protegido por sessão criptografada
+      </p>
+    </div>
+  </div>
+
+  <!-- MAIN APP -->
+  <div id="appShell" class="hidden min-h-screen flex">
+    <!-- SIDEBAR -->
+    <aside id="sidebar" class="w-64 bg-white border-r border-slate-200 hidden md:flex flex-col justify-between p-4 shrink-0">
+      <div class="space-y-6">
+        <div class="px-2 flex items-center gap-3">
+          <div class="w-9 h-9 rounded-xl bg-gradient-to-tr from-pink-600 via-purple-600 to-indigo-600 text-white font-bold text-sm flex items-center justify-center shrink-0">
+            IF
+          </div>
+          <div class="min-w-0">
+            <div id="sidebarBrand" class="font-bold text-slate-900 truncate">InstaFlow</div>
+            <div class="text-[11px] text-slate-400 truncate">Instagram + Zapier</div>
+          </div>
+        </div>
+
+        <nav class="space-y-1">
+          <button onclick="showTab('home')" data-tab="home" class="nav-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium bg-indigo-50 text-indigo-700">
+            <span>🏠</span> Início
+          </button>
+          <button onclick="showTab('contacts')" data-tab="contacts" class="nav-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100">
+            <span>👥</span> Contatos
+          </button>
+          <button onclick="showTab('automation')" data-tab="automation" class="nav-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100">
+            <span>⚡</span> Automação
+          </button>
+          <button onclick="showTab('livechat')" data-tab="livechat" class="nav-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100">
+            <span>💬</span> Chat ao Vivo
+          </button>
+          <button onclick="showTab('broadcast')" data-tab="broadcast" class="nav-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100">
+            <span>📣</span> Disparos (24h)
+          </button>
+          <button onclick="showTab('simulator')" data-tab="simulator" class="nav-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100">
+            <span>🧪</span> Simulador
+          </button>
+          <button onclick="showTab('settings')" data-tab="settings" class="nav-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100">
+            <span>⚙️</span> Configurações
+          </button>
+        </nav>
+      </div>
+
+      <div class="pt-4 border-t border-slate-100 space-y-2">
+        <div class="px-2 flex items-center justify-between text-xs text-slate-500">
+          <span id="sidebarUser" class="truncate font-medium">admin</span>
+          <button onclick="handleLogout()" class="text-red-500 hover:underline font-medium">Sair</button>
+        </div>
+      </div>
     </aside>
 
-    <!-- Main -->
-    <div class="flex-1 flex flex-col">
-      <!-- Topbar -->
-      <header class="bg-white border-b border-slate-200 px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+    <!-- CONTENT AREA -->
+    <div class="flex-1 flex flex-col min-w-0">
+      <!-- TOPBAR -->
+      <header class="bg-white border-b border-slate-200 px-6 py-3.5 flex flex-wrap items-center justify-between gap-4">
         <div class="flex items-center gap-3">
           <button onclick="document.getElementById('sidebar').classList.toggle('hidden')" class="md:hidden p-2 rounded-lg border border-slate-200">☰</button>
           <div>
-            <h1 id="pageTitle" class="text-lg font-bold text-slate-900">Visão Geral</h1>
-            <p class="text-xs text-slate-500">Acompanhe o desempenho das suas automações no Instagram</p>
+            <h1 id="pageTitle" class="text-lg font-bold text-slate-900">Início</h1>
+            <p id="pageSubtitle" class="text-xs text-slate-500">Visão geral das suas automações no Instagram</p>
           </div>
         </div>
 
         <div class="flex items-center gap-3">
-          <span id="modeBadge" class="px-3 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200">
+          <span id="engineBadge" class="px-2.5 py-1 rounded-full text-xs font-medium bg-indigo-50 text-indigo-700 border border-indigo-200">
+            Motor: Zapier
+          </span>
+          <span id="modeBadge" class="px-2.5 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200">
             ● Modo Simulação
           </span>
           <div class="bg-slate-100 p-1 rounded-xl flex text-xs font-medium">
-            <button id="btnSim" onclick="setMode('simulation')" class="px-3 py-1.5 rounded-lg bg-white shadow-sm text-slate-900">Modo Simulação</button>
-            <button id="btnProd" onclick="setMode('production')" class="px-3 py-1.5 rounded-lg text-slate-500">Modo Produção</button>
+            <button id="btnSim" onclick="setMode('simulation')" class="px-3 py-1 rounded-lg bg-white shadow-sm text-slate-900">Simulação</button>
+            <button id="btnProd" onclick="setMode('production')" class="px-3 py-1 rounded-lg text-slate-500">Produção</button>
           </div>
         </div>
       </header>
 
-      <main class="p-6 max-w-6xl w-full mx-auto space-y-6">
-        <!-- TAB: VISÃO GERAL -->
-        <section id="tab-overview" class="space-y-6">
-          <div class="bg-white border border-slate-200 rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4">
+      <main class="flex-1 p-6 overflow-y-auto">
+        <!-- TAB: HOME -->
+        <section id="tab-home" class="max-w-6xl mx-auto space-y-6">
+          <div class="bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 rounded-2xl p-6 text-white flex flex-wrap items-center justify-between gap-4 shadow-sm">
             <div>
-              <h2 class="text-base font-bold text-slate-900">Central de Automação Instagram</h2>
-              <p class="text-sm text-slate-500 mt-1">Gerencie respostas automáticas em Posts, Reels, Stories, fluxos interativos na DM e disparos na janela de 24h.</p>
+              <h2 class="text-xl font-bold">Bem-vindo ao InstaFlow</h2>
+              <p class="text-sm text-white/85 mt-1">Seu painel completo estilo ManyChat para Instagram conectado via Zapier e Meta.</p>
             </div>
-            <div class="flex items-center gap-3">
-              <button onclick="showTab('simulator')" class="px-4 py-2.5 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-orange-500 via-pink-600 to-purple-600 shadow-sm hover:opacity-95">
-                ▶ Testar no Simulador
-              </button>
-              <button onclick="showTab('automations')" class="px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50">
-                + Novo Gatilho
-              </button>
+            <div class="flex flex-wrap gap-2">
+              <button onclick="createNewFlowAndOpen()" class="px-4 py-2 rounded-xl bg-white text-indigo-700 font-semibold text-sm hover:bg-slate-50">+ Novo Fluxo</button>
+              <button onclick="showTab('simulator')" class="px-4 py-2 rounded-xl bg-white/15 text-white border border-white/25 font-semibold text-sm hover:bg-white/25">▶ Testar no Simulador</button>
             </div>
           </div>
 
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div class="bg-white border border-slate-200 rounded-2xl p-6 flex items-start justify-between">
-              <div>
-                <p class="text-sm text-slate-500">Comentários Resp.</p>
-                <p id="statComments" class="text-3xl font-bold text-slate-900 mt-2">0</p>
-                <p class="text-xs font-medium text-emerald-600 mt-2">Posts & Reels</p>
-              </div>
-              <div class="w-10 h-10 rounded-xl bg-pink-50 text-pink-600 flex items-center justify-center">💬</div>
+          <div class="grid grid-cols-2 lg:grid-cols-5 gap-4">
+            <div class="bg-white border border-slate-200 rounded-2xl p-5">
+              <p class="text-xs text-slate-500 font-medium">Contatos Totais</p>
+              <p id="statTotalContacts" class="text-2xl font-bold text-slate-900 mt-1">0</p>
+              <p id="stat24hContacts" class="text-xs text-emerald-600 mt-1">0 na janela 24h</p>
             </div>
-
-            <div class="bg-white border border-slate-200 rounded-2xl p-6 flex items-start justify-between">
-              <div>
-                <p class="text-sm text-slate-500">Respostas Stories</p>
-                <p id="statStories" class="text-3xl font-bold text-slate-900 mt-2">0</p>
-                <p class="text-xs font-medium text-orange-600 mt-2">Menções & Reações</p>
-              </div>
-              <div class="w-10 h-10 rounded-xl bg-orange-50 text-orange-600 flex items-center justify-center">⭕</div>
+            <div class="bg-white border border-slate-200 rounded-2xl p-5">
+              <p class="text-xs text-slate-500 font-medium">Fluxos Ativos</p>
+              <p id="statActiveFlows" class="text-2xl font-bold text-slate-900 mt-1">0</p>
+              <p id="statTotalFlows" class="text-xs text-slate-500 mt-1">0 fluxos no total</p>
             </div>
-
-            <div class="bg-white border border-slate-200 rounded-2xl p-6 flex items-start justify-between">
-              <div>
-                <p class="text-sm text-slate-500">DMs Enviadas</p>
-                <p id="statDms" class="text-3xl font-bold text-slate-900 mt-2">0</p>
-                <p class="text-xs font-medium text-purple-600 mt-2">Fluxos + Massa</p>
-              </div>
-              <div class="w-10 h-10 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center">✈️</div>
+            <div class="bg-white border border-slate-200 rounded-2xl p-5">
+              <p class="text-xs text-slate-500 font-medium">DMs Enviadas</p>
+              <p id="statDms" class="text-2xl font-bold text-slate-900 mt-1">0</p>
+              <p class="text-xs text-indigo-600 mt-1">Fluxos + Chat + Massa</p>
             </div>
-
-            <div class="bg-white border border-slate-200 rounded-2xl p-6 flex items-start justify-between">
-              <div>
-                <p class="text-sm text-slate-500">Fluxos Ativos</p>
-                <p id="statFlows" class="text-3xl font-bold text-slate-900 mt-2">0</p>
-                <p id="statTriggersSub" class="text-xs font-medium text-slate-500 mt-2">0 gatilhos ativos</p>
-              </div>
-              <div class="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">🔀</div>
+            <div class="bg-white border border-slate-200 rounded-2xl p-5">
+              <p class="text-xs text-slate-500 font-medium">Comentários Resp.</p>
+              <p id="statComments" class="text-2xl font-bold text-slate-900 mt-1">0</p>
+              <p class="text-xs text-pink-600 mt-1">Posts & Reels</p>
             </div>
+            <div class="bg-white border border-slate-200 rounded-2xl p-5">
+              <p class="text-xs text-slate-500 font-medium">Eventos Zapier</p>
+              <p id="statZapier" class="text-2xl font-bold text-slate-900 mt-1">0</p>
+              <p class="text-xs text-orange-600 mt-1">Webhooks enviados</p>
+            </div>
+          </div>
 
-            <div class="bg-white border border-slate-200 rounded-2xl p-6 flex items-start justify-between">
-              <div>
-                <p class="text-sm text-slate-500">Janela 24h Ativa</p>
-                <p id="statContacts" class="text-3xl font-bold text-slate-900 mt-2">0</p>
-                <p class="text-xs font-medium text-emerald-600 mt-2">Prontos p/ disparo</p>
-              </div>
-              <div class="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">👥</div>
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div class="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+              <h3 class="font-bold text-slate-900 text-sm">Atividade Recente</h3>
+              <div id="recentLogsList" class="space-y-2 max-h-72 overflow-y-auto text-xs"></div>
+            </div>
+            <div class="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+              <h3 class="font-bold text-slate-900 text-sm">Principais Fluxos</h3>
+              <div id="homeFlowsList" class="space-y-2 max-h-72 overflow-y-auto"></div>
             </div>
           </div>
         </section>
 
-        <!-- TAB: GATILHOS -->
-        <section id="tab-automations" class="hidden space-y-6">
-          <div class="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
-            <h2 class="font-bold text-slate-900">Criar Novo Gatilho</h2>
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label class="text-xs font-medium text-slate-500">Onde ativar?</label>
-                <select id="autoType" class="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm">
-                  <option value="comment">Comentário em Post / Reel</option>
-                  <option value="story">Resposta ou Menção no Story</option>
-                  <option value="dm">Mensagem Recebida na DM</option>
-                </select>
-              </div>
-              <div>
-                <label class="text-xs font-medium text-slate-500">Palavra-chave (separe por vírgula; vazio = qualquer texto)</label>
-                <input id="autoKeyword" placeholder="Ex: QUERO, LINK, PRECO" class="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
-              </div>
-              <div>
-                <label class="text-xs font-medium text-slate-500">Resposta pública (apenas p/ Comentário)</label>
-                <input id="autoPublicReply" placeholder="Ex: Te enviei no Direct! 😊" class="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
-              </div>
-              <div>
-                <label class="text-xs font-medium text-slate-500">Conectar a um Fluxo na DM (opcional)</label>
-                <select id="autoFlowId" class="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm">
-                  <option value="">Nenhum fluxo</option>
-                </select>
-              </div>
+        <!-- TAB: CONTACTS -->
+        <section id="tab-contacts" class="hidden max-w-6xl mx-auto space-y-4">
+          <div class="bg-white border border-slate-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center gap-2 flex-1">
+              <input id="contactSearch" oninput="renderContacts()" placeholder="Buscar por @username, nome ou campo..." class="rounded-xl border border-slate-200 px-3 py-2 text-sm w-64" />
+              <select id="contactTagFilter" onchange="renderContacts()" class="rounded-xl border border-slate-200 px-3 py-2 text-sm">
+                <option value="">Todas as Tags</option>
+              </select>
+              <label class="flex items-center gap-1.5 text-xs font-medium text-slate-600 px-2">
+                <input id="contact24hFilter" type="checkbox" onchange="renderContacts()" /> Apenas Janela 24h
+              </label>
             </div>
-
-            <div>
-              <label class="text-xs font-medium text-slate-500">Mensagem enviada na DM</label>
-              <textarea id="autoDmText" rows="2" placeholder="Olá! Aqui está o que você pediu..." class="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"></textarea>
+            <div class="flex flex-wrap gap-2">
+              <button onclick="exportContactsCsv()" class="px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold hover:bg-slate-50">Exportar CSV</button>
+              <button onclick="promptAddContact()" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold">+ Adicionar Contato</button>
             </div>
+          </div>
 
-            <!-- Botões opcionais na mensagem da DM -->
-            <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+          <div id="bulkContactsBar" class="hidden bg-indigo-50 border border-indigo-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span id="bulkSelectedCount" class="font-bold text-indigo-800">0 selecionado(s)</span>
+            <div class="flex flex-wrap gap-2">
+              <select id="bulkTagSelect" class="rounded-lg border border-indigo-200 px-2 py-1 bg-white"></select>
+              <button onclick="applyBulkContacts('add_tag')" class="px-3 py-1 rounded-lg bg-indigo-600 text-white font-semibold">+ Tag</button>
+              <button onclick="applyBulkContacts('remove_tag')" class="px-3 py-1 rounded-lg bg-white border border-indigo-200 text-indigo-700 font-semibold">- Tag</button>
+              <button onclick="applyBulkContacts('delete')" class="px-3 py-1 rounded-lg bg-red-600 text-white font-semibold">Excluir</button>
+            </div>
+          </div>
+
+          <div class="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+            <table class="w-full text-left text-sm">
+              <thead class="bg-slate-50 border-b border-slate-200 text-xs text-slate-500 uppercase">
+                <tr>
+                  <th class="px-4 py-3 w-8"><input type="checkbox" id="selectAllContacts" onchange="toggleSelectAllContacts(this.checked)" /></th>
+                  <th class="px-4 py-3">Contato</th>
+                  <th class="px-4 py-3">Origem</th>
+                  <th class="px-4 py-3">Tags</th>
+                  <th class="px-4 py-3">Janela 24h</th>
+                  <th class="px-4 py-3 text-right">Ações</th>
+                </tr>
+              </thead>
+              <tbody id="contactsTableBody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- TAB: AUTOMATION -->
+        <section id="tab-automation" class="hidden max-w-7xl mx-auto space-y-4">
+          <!-- Sub-nav -->
+          <div class="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-2xl p-3">
+            <div class="flex flex-wrap gap-1.5">
+              <button onclick="showAutoSubtab('flows')" data-sub="flows" class="auto-sub-btn px-3 py-2 rounded-xl text-xs font-semibold bg-indigo-50 text-indigo-700">Fluxos Visuais</button>
+              <button onclick="showAutoSubtab('templates')" data-sub="templates" class="auto-sub-btn px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100">Modelos Prontos</button>
+              <button onclick="showAutoSubtab('growth')" data-sub="growth" class="auto-sub-btn px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100">Links & Crescimento</button>
+              <button onclick="showAutoSubtab('keywords')" data-sub="keywords" class="auto-sub-btn px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100">Palavras-chave</button>
+              <button onclick="showAutoSubtab('sequences')" data-sub="sequences" class="auto-sub-btn px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100">Sequências</button>
+              <button onclick="showAutoSubtab('rules')" data-sub="rules" class="auto-sub-btn px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100">Regras</button>
+              <button onclick="showAutoSubtab('defaults')" data-sub="defaults" class="auto-sub-btn px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100">Padrões</button>
+            </div>
+            <button onclick="createNewFlowAndOpen()" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700">+ Novo Fluxo</button>
+          </div>
+
+          <!-- SUB: FLOWS LIST -->
+          <div id="sub-flows" class="space-y-4">
+            <div class="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
               <div class="flex items-center justify-between">
-                <span class="text-xs font-semibold text-slate-700">Botões na Mensagem da DM (opcional — até 3 botões)</span>
-                <span class="text-[11px] text-slate-400">Use link (https://...) ou texto de resposta rápida</span>
+                <div>
+                  <h3 class="font-bold text-slate-900 text-sm">Novo Fluxo Interativo na DM</h3>
+                  <p class="text-xs text-slate-500">Crie um fluxo rápido com botões ou clique em "Editar Fluxo" abaixo para abrir o construtor visual completo.</p>
+                </div>
               </div>
-
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
-                <input id="autoBtn1Title" maxlength="20" placeholder="Botão 1: Texto (máx. 20 caracteres)" class="rounded-lg border border-slate-200 px-3 py-1.5 text-sm bg-white" />
-                <input id="autoBtn1Action" placeholder="Botão 1: URL (https://...) ou resposta ao clicar" class="rounded-lg border border-slate-200 px-3 py-1.5 text-sm bg-white" />
+              <input id="quickFlowName" placeholder="Nome do fluxo (Ex: Funil Mentoria)" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              <textarea id="quickFlowMsg" rows="2" placeholder="Mensagem inicial do fluxo (Ex: Qual seu objetivo hoje?)" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"></textarea>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                  <input id="quickFlowBtn1" placeholder="Texto do Botão 1 (Ex: Quero comprar)" class="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm bg-white" />
+                  <textarea id="quickFlowResp1" rows="2" placeholder="Resposta ao clicar no Botão 1..." class="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm bg-white"></textarea>
+                </div>
+                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                  <input id="quickFlowBtn2" placeholder="Texto do Botão 2 (Ex: Tirar dúvida)" class="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm bg-white" />
+                  <textarea id="quickFlowResp2" rows="2" placeholder="Resposta ao clicar no Botão 2..." class="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm bg-white"></textarea>
+                </div>
               </div>
-
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
-                <input id="autoBtn2Title" maxlength="20" placeholder="Botão 2: Texto (opcional)" class="rounded-lg border border-slate-200 px-3 py-1.5 text-sm bg-white" />
-                <input id="autoBtn2Action" placeholder="Botão 2: URL (https://...) ou resposta ao clicar" class="rounded-lg border border-slate-200 px-3 py-1.5 text-sm bg-white" />
-              </div>
-
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
-                <input id="autoBtn3Title" maxlength="20" placeholder="Botão 3: Texto (opcional)" class="rounded-lg border border-slate-200 px-3 py-1.5 text-sm bg-white" />
-                <input id="autoBtn3Action" placeholder="Botão 3: URL (https://...) ou resposta ao clicar" class="rounded-lg border border-slate-200 px-3 py-1.5 text-sm bg-white" />
+              <div class="flex flex-wrap gap-2">
+                <button onclick="saveQuickFlow()" class="px-5 py-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700">Salvar Fluxo</button>
+                <button onclick="createNewFlowAndOpen()" class="px-4 py-2 rounded-xl border border-indigo-200 text-indigo-700 text-sm font-semibold hover:bg-indigo-50">Abrir Construtor Visual</button>
               </div>
             </div>
-
-            <div class="flex flex-wrap items-center gap-3">
-              <button onclick="saveAutomation()" class="px-5 py-2.5 rounded-xl bg-purple-600 text-white text-sm font-semibold hover:bg-purple-700">Salvar Gatilho</button>
-              <span id="autoFormFeedback" class="text-xs font-medium"></span>
-            </div>
+            <div id="flowsGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
           </div>
 
-          <div id="automationsList" class="space-y-3"></div>
-        </section>
+          <!-- SUB: TEMPLATES -->
+          <div id="sub-templates" class="hidden space-y-4">
+            <div class="bg-white border border-slate-200 rounded-2xl p-5">
+              <h3 class="font-bold text-slate-900 text-sm">Modelos Prontos Estilo ManyChat</h3>
+              <p class="text-xs text-slate-500 mt-1">Instale fluxos completos com 1 clique e personalize no construtor visual.</p>
+            </div>
+            <div id="templatesGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+          </div>
 
-        <!-- TAB: FLUXOS NA DM -->
-        <section id="tab-flows" class="hidden space-y-6">
-          <div class="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
-            <h2 class="font-bold text-slate-900">Novo Fluxo Interativo na DM</h2>
-            <input id="flowName" placeholder="Nome do fluxo (Ex: Funil Mentoria)" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
-            <textarea id="flowStep1Msg" rows="2" placeholder="Mensagem inicial do fluxo (Ex: Qual seu objetivo hoje?)" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"></textarea>
+          <!-- SUB: GROWTH TOOLS -->
+          <div id="sub-growth" class="hidden space-y-6">
+            <div class="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+              <h3 class="font-bold text-slate-900 text-sm">Links de Referência Instagram (ig.me/m/...)</h3>
+              <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+                <input id="gtName" placeholder="Nome (ex: Link da Bio)" class="rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+                <input id="gtRef" placeholder="Parâmetro ref (ex: oferta)" class="rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+                <select id="gtFlow" class="rounded-xl border border-slate-200 px-3 py-2 text-sm"></select>
+                <button onclick="createGrowthTool()" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold">Criar Link Ref</button>
+              </div>
+              <div id="growthToolsList" class="space-y-2"></div>
+            </div>
+
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                <input id="flowBtn1" placeholder="Texto do Botão 1 (Ex: Quero comprar)" class="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm bg-white" />
-                <textarea id="flowResp1" rows="2" placeholder="Resposta ao clicar no Botão 1..." class="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm bg-white"></textarea>
+              <div class="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+                <h3 class="font-bold text-slate-900 text-sm">Quebra-gelos na DM (Conversation Starters)</h3>
+                <p class="text-xs text-slate-500">Até 4 botões exibidos quando um novo seguidor abre sua DM.</p>
+                <div id="convStartersList" class="space-y-2"></div>
+                <button onclick="saveConvStarters()" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold">Salvar Quebra-gelos</button>
               </div>
-              <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                <input id="flowBtn2" placeholder="Texto do Botão 2 (Ex: Tirar dúvida)" class="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm bg-white" />
-                <textarea id="flowResp2" rows="2" placeholder="Resposta ao clicar no Botão 2..." class="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm bg-white"></textarea>
+              <div class="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+                <h3 class="font-bold text-slate-900 text-sm">Menu Persistente da DM (Main Menu)</h3>
+                <p class="text-xs text-slate-500">Até 3 botões fixos no rodapé da conversa no Instagram.</p>
+                <div id="mainMenuList" class="space-y-2"></div>
+                <button onclick="saveMainMenu()" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold">Salvar Menu</button>
               </div>
             </div>
-            <button onclick="saveFlow()" class="px-5 py-2.5 rounded-xl bg-purple-600 text-white text-sm font-semibold hover:bg-purple-700">Salvar Fluxo</button>
           </div>
-          <div id="flowsList" class="space-y-3"></div>
+
+          <!-- SUB: VISUAL FLOW BUILDER -->
+          <div id="sub-builder" class="hidden space-y-3">
+            <div class="bg-white border border-slate-200 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-3">
+                <button onclick="closeFlowBuilder()" class="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold hover:bg-slate-50">← Voltar</button>
+                <input id="builderFlowName" class="min-w-[240px] font-bold text-slate-900 border-b border-transparent focus:border-indigo-500 focus:outline-none px-1 py-0.5 text-sm" />
+                <label class="flex items-center gap-1.5 text-xs font-medium">
+                  <input id="builderFlowActive" type="checkbox" /> Ativo
+                </label>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <button onclick="addNodeToBuilder('message')" class="px-2.5 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-semibold hover:bg-indigo-100">+ Mensagem</button>
+                <button onclick="addNodeToBuilder('user_input')" class="px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-700 text-xs font-semibold hover:bg-amber-100">+ User Input</button>
+                <button onclick="addNodeToBuilder('condition')" class="px-2.5 py-1.5 rounded-lg bg-cyan-50 text-cyan-700 text-xs font-semibold hover:bg-cyan-100">+ Condição</button>
+                <button onclick="addNodeToBuilder('delay')" class="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold hover:bg-slate-200">+ Atraso</button>
+                <button onclick="addNodeToBuilder('randomizer')" class="px-2.5 py-1.5 rounded-lg bg-purple-50 text-purple-700 text-xs font-semibold hover:bg-purple-100">+ Randomizador</button>
+                <button onclick="addNodeToBuilder('action')" class="px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 text-xs font-semibold hover:bg-emerald-100">+ Ação</button>
+                <button onclick="addNodeToBuilder('goto_flow')" class="px-2.5 py-1.5 rounded-lg bg-pink-50 text-pink-700 text-xs font-semibold hover:bg-pink-100">+ Ir p/ Fluxo</button>
+                <button onclick="saveBuilderFlow()" class="px-4 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700">Salvar Fluxo</button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 h-[640px]">
+              <!-- Canvas -->
+              <div id="flowCanvasContainer" class="lg:col-span-8 relative overflow-auto rounded-2xl border border-slate-200 canvas-grid">
+                <div id="flowCanvasInner" class="relative w-[2200px] h-[1200px]">
+                  <svg id="flowEdgesSvg" class="absolute inset-0 w-full h-full pointer-events-none"></svg>
+                  <div id="flowNodesLayer" class="absolute inset-0"></div>
+                </div>
+              </div>
+              <!-- Inspector -->
+              <div id="nodeInspector" class="lg:col-span-4 bg-white border border-slate-200 rounded-2xl p-4 overflow-y-auto space-y-4">
+                <p class="text-xs text-slate-400">Clique em um bloco no canvas para editar suas propriedades e conexões.</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- SUB: KEYWORDS -->
+          <div id="sub-keywords" class="hidden space-y-4">
+            <div class="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+              <h3 class="font-bold text-slate-900 text-sm">Nova Regra de Palavra-chave</h3>
+              <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+                <input id="kwText" placeholder="Palavras (ex: PRECO, VALOR)" class="rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+                <select id="kwMatch" class="rounded-xl border border-slate-200 px-3 py-2 text-sm">
+                  <option value="contains">Contém</option>
+                  <option value="exact">Exata</option>
+                  <option value="starts_with">Começa com</option>
+                </select>
+                <select id="kwChannel" class="rounded-xl border border-slate-200 px-3 py-2 text-sm">
+                  <option value="all">Todos os canais</option>
+                  <option value="dm">Apenas DM</option>
+                  <option value="story">Apenas Story</option>
+                </select>
+                <select id="kwFlow" class="rounded-xl border border-slate-200 px-3 py-2 text-sm"></select>
+              </div>
+              <button onclick="saveKeyword()" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold">Adicionar Palavra-chave</button>
+            </div>
+            <div id="keywordsList" class="space-y-2"></div>
+          </div>
+
+          <!-- SUB: SEQUENCES -->
+          <div id="sub-sequences" class="hidden space-y-4">
+            <div class="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+              <h3 class="font-bold text-slate-900 text-sm">Nova Sequência (Drip 24h)</h3>
+              <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <input id="seqName" placeholder="Nome da sequência" class="rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+                <input id="seqDelay" type="number" value="15" min="1" placeholder="Atraso (minutos)" class="rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+                <input id="seqMsg" placeholder="Mensagem de follow-up (use {{first_name}})" class="rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              </div>
+              <button onclick="saveSequence()" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold">Criar Sequência</button>
+            </div>
+            <div id="sequencesList" class="space-y-3"></div>
+          </div>
+
+          <!-- SUB: RULES -->
+          <div id="sub-rules" class="hidden space-y-4">
+            <div class="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+              <h3 class="font-bold text-slate-900 text-sm">Nova Regra de Automação (Quando X acontecer → Faça Y)</h3>
+              <div class="grid grid-cols-1 md:grid-cols-5 gap-2">
+                <input id="ruleName" placeholder="Nome da regra" class="rounded-xl border border-slate-200 px-3 py-2 text-xs" />
+                <select id="ruleTrigger" class="rounded-xl border border-slate-200 px-3 py-2 text-xs">
+                  <option value="tag_added">Tag Adicionada</option>
+                  <option value="new_contact">Novo Contato</option>
+                </select>
+                <input id="ruleTriggerVal" placeholder="Nome da Tag (ex: VIP)" class="rounded-xl border border-slate-200 px-3 py-2 text-xs" />
+                <select id="ruleActionType" class="rounded-xl border border-slate-200 px-3 py-2 text-xs">
+                  <option value="start_flow">Iniciar Fluxo</option>
+                  <option value="add_tag">Adicionar Tag</option>
+                  <option value="zapier_webhook">Disparar Zapier</option>
+                </select>
+                <input id="ruleActionVal" placeholder="ID Fluxo / Tag / Evento" class="rounded-xl border border-slate-200 px-3 py-2 text-xs" />
+              </div>
+              <button onclick="saveRule()" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold">Criar Regra</button>
+            </div>
+            <div id="rulesList" class="space-y-2"></div>
+          </div>
+
+          <!-- SUB: DEFAULTS -->
+          <div id="sub-defaults" class="hidden grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div class="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+              <div class="flex items-center justify-between">
+                <h3 class="font-bold text-slate-900 text-sm">Boas-vindas (Welcome)</h3>
+                <input id="defWelcomeEnabled" type="checkbox" />
+              </div>
+              <textarea id="defWelcomeText" rows="3" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"></textarea>
+              <select id="defWelcomeFlow" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"></select>
+              <button onclick="saveDefaultSettings()" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold">Salvar</button>
+            </div>
+
+            <div class="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+              <div class="flex items-center justify-between">
+                <h3 class="font-bold text-slate-900 text-sm">Resposta Padrão (Default)</h3>
+                <input id="defReplyEnabled" type="checkbox" />
+              </div>
+              <textarea id="defReplyText" rows="3" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"></textarea>
+              <select id="defReplyFlow" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"></select>
+              <label class="flex items-center gap-2 text-xs text-slate-600">
+                <input id="defReplyOnce" type="checkbox" /> Apenas 1x a cada 24h
+              </label>
+              <button onclick="saveDefaultSettings()" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold">Salvar</button>
+            </div>
+
+            <div class="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+              <div class="flex items-center justify-between">
+                <h3 class="font-bold text-slate-900 text-sm">Menção no Story</h3>
+                <input id="defStoryEnabled" type="checkbox" />
+              </div>
+              <textarea id="defStoryText" rows="3" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"></textarea>
+              <select id="defStoryFlow" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"></select>
+              <button onclick="saveDefaultSettings()" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold">Salvar</button>
+            </div>
+          </div>
         </section>
 
-        <!-- TAB: DISPARO EM MASSA -->
-        <section id="tab-broadcast" class="hidden space-y-6">
-          <div class="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
-            <h2 class="font-bold text-slate-900">Disparo em Massa na DM (Janela 24h)</h2>
-            <p class="text-sm text-slate-500">Envia uma mensagem direta para todos os contatos que interagiram com sua conta nas últimas 24 horas (regra oficial da Meta).</p>
-            <textarea id="broadcastMsg" rows="3" placeholder="Digite a mensagem para enviar em massa..." class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"></textarea>
-            <button onclick="sendBroadcast()" class="px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700">Enviar Disparo Agora</button>
-            <p id="broadcastStatus" class="text-sm text-emerald-700 font-medium"></p>
+        <!-- TAB: LIVE CHAT -->
+        <section id="tab-livechat" class="hidden max-w-7xl mx-auto">
+          <div class="grid grid-cols-1 lg:grid-cols-12 bg-white border border-slate-200 rounded-2xl overflow-hidden h-[660px]">
+            <div class="lg:col-span-3 border-r border-slate-200 flex flex-col">
+              <div class="p-3 border-b border-slate-200 space-y-2">
+                <input id="chatSearch" oninput="renderLiveChatList()" placeholder="Buscar conversa..." class="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs" />
+                <div class="flex gap-1 text-[10px] font-semibold">
+                  <button onclick="setChatFilter('open')" data-cf="open" class="chat-filter-btn flex-1 py-1 rounded bg-indigo-50 text-indigo-700">Abertos</button>
+                  <button onclick="setChatFilter('paused')" data-cf="paused" class="chat-filter-btn flex-1 py-1 rounded text-slate-500">Humano</button>
+                  <button onclick="setChatFilter('closed')" data-cf="closed" class="chat-filter-btn flex-1 py-1 rounded text-slate-500">Fechados</button>
+                  <button onclick="setChatFilter('all')" data-cf="all" class="chat-filter-btn flex-1 py-1 rounded text-slate-500">Todos</button>
+                </div>
+              </div>
+              <div id="liveChatContacts" class="flex-1 overflow-y-auto divide-y divide-slate-100"></div>
+            </div>
+            <div class="lg:col-span-6 flex flex-col bg-slate-50">
+              <div id="chatHeader" class="bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between">
+                <span class="text-sm font-bold text-slate-700">Selecione uma conversa</span>
+              </div>
+              <div id="chatMessages" class="flex-1 overflow-y-auto p-4 space-y-2.5"></div>
+              <div class="bg-white border-t border-slate-200 p-3 flex gap-2">
+                <input id="chatInput" placeholder="Digite uma DM manual..." class="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-sm" onkeydown="if(event.key==='Enter') sendLiveChatMsg()" />
+                <select id="chatSendFlow" class="rounded-xl border border-slate-200 px-2 py-2 text-xs max-w-[140px]">
+                  <option value="">Enviar Fluxo...</option>
+                </select>
+                <button onclick="sendLiveChatMsg()" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold">Enviar</button>
+              </div>
+            </div>
+            <div id="chatContactDetails" class="lg:col-span-3 border-l border-slate-200 p-4 overflow-y-auto space-y-4 text-xs">
+              <p class="text-slate-400">Detalhes do contato aparecerão aqui.</p>
+            </div>
           </div>
         </section>
 
-        <!-- TAB: SIMULADOR -->
-        <section id="tab-simulator" class="hidden space-y-6">
+        <!-- TAB: BROADCAST -->
+        <section id="tab-broadcast" class="hidden max-w-5xl mx-auto space-y-6">
           <div class="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
-            <h2 class="font-bold text-slate-900">Simulador de Interação</h2>
-            <div class="flex flex-wrap gap-3">
+            <div class="flex items-center justify-between">
+              <h2 class="font-bold text-slate-900">Disparo em Massa (Janela de 24h)</h2>
+              <span id="bcAudiencePreview" class="text-xs font-semibold px-3 py-1 rounded-full bg-emerald-50 text-emerald-700">0 contatos elegíveis</span>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <input id="bcName" placeholder="Nome da campanha" class="rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              <select id="bcTagFilter" onchange="updateBroadcastPreview()" class="rounded-xl border border-slate-200 px-3 py-2 text-sm">
+                <option value="">Todos na janela 24h</option>
+              </select>
+              <select id="bcFlowId" class="rounded-xl border border-slate-200 px-3 py-2 text-sm">
+                <option value="">Ou enviar texto livre abaixo</option>
+              </select>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <input id="bcMediaUrl" placeholder="URL de imagem opcional (https://...)" class="rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              <input id="bcScheduleAt" type="datetime-local" title="Agendar envio (opcional)" class="rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+            </div>
+            <textarea id="bcMessage" rows="3" placeholder="Mensagem (suporta {{first_name}}, {{username}}, {{cupom}})" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"></textarea>
+            <div class="flex items-center gap-3">
+              <button onclick="sendBroadcast()" class="px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700">Enviar / Agendar Disparo</button>
+              <span id="bcStatus" class="text-sm font-medium text-emerald-700"></span>
+            </div>
+          </div>
+          <div id="broadcastHistory" class="space-y-2"></div>
+        </section>
+
+        <!-- TAB: SIMULATOR -->
+        <section id="tab-simulator" class="hidden max-w-4xl mx-auto space-y-4">
+          <div class="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
+            <div class="flex items-center justify-between">
+              <h2 class="font-bold text-slate-900">Simulador Real do Motor ManyChat</h2>
+              <button onclick="clearSimulator()" class="text-xs text-slate-500 hover:underline">Limpar chat</button>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-2">
               <select id="simType" class="rounded-xl border border-slate-200 px-3 py-2 text-sm">
-                <option value="comment">Comentário em Post/Reel</option>
+                <option value="comment">Comentário Post/Reel</option>
                 <option value="story">Resposta ao Story</option>
                 <option value="dm">Mensagem na DM</option>
               </select>
-              <input id="simText" placeholder="Digite o texto do seguidor (Ex: QUERO)" class="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-sm" />
-              <button onclick="runSimulation()" class="px-5 py-2 rounded-xl bg-purple-600 text-white text-sm font-semibold">Simular</button>
+              <input id="simUsername" value="joao_teste" placeholder="@username" class="rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              <input id="simText" placeholder="Ex: QUERO ou PRECO" class="md:col-span-2 rounded-xl border border-slate-200 px-3 py-2 text-sm" onkeydown="if(event.key==='Enter') runSimulation()" />
             </div>
-            <div id="simChat" class="bg-slate-50 border border-slate-200 rounded-xl p-4 min-h-[220px] space-y-3 text-sm"></div>
+            <button onclick="runSimulation()" class="px-5 py-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold">Simular Interação</button>
+            <div id="simChat" class="bg-slate-50 border border-slate-200 rounded-xl p-4 min-h-[300px] max-h-[460px] overflow-y-auto space-y-3 text-sm"></div>
+          </div>
+        </section>
+
+        <!-- TAB: SETTINGS -->
+        <section id="tab-settings" class="hidden max-w-5xl mx-auto space-y-6">
+          <!-- ZAPIER -->
+          <div class="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
+            <div class="flex items-center justify-between">
+              <div>
+                <h3 class="font-bold text-slate-900">Integração Zapier (Entrada & Saída)</h3>
+                <p class="text-xs text-slate-500">Conecte seus Zaps do Instagram ao InstaFlow nos dois sentidos.</p>
+              </div>
+              <select id="setDeliveryEngine" class="rounded-xl border border-slate-200 px-3 py-2 text-sm font-medium">
+                <option value="zapier">Motor: Zapier Webhooks</option>
+                <option value="meta">Motor: Meta API Direta</option>
+                <option value="auto">Motor: Automático</option>
+              </select>
+            </div>
+
+            <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
+              <div class="font-semibold text-slate-700">1. Webhook de Entrada (Zapier → InstaFlow)</div>
+              <p class="text-slate-500">No Zapier, use <strong>Webhooks by Zapier (POST)</strong> apontando para:</p>
+              <code id="zapierInboundUrl" class="block bg-white border border-slate-200 rounded-lg px-3 py-2 text-indigo-700 font-mono select-all"></code>
+              <div class="flex items-center gap-2 pt-1">
+                <span class="text-slate-500">Secret Header (<code>x-zapier-secret</code>):</span>
+                <code id="zapierInboundSecret" class="bg-white border border-slate-200 rounded px-2 py-0.5 font-mono"></code>
+              </div>
+            </div>
+
+            <div class="space-y-3">
+              <div class="text-xs font-semibold text-slate-700">2. Webhooks de Saída & Perfil Instagram</div>
+              <div>
+                <label class="text-xs text-slate-500">Seu @username do Instagram (para links ig.me/m/...)</label>
+                <input id="setIgUsername" placeholder="seu_instagram" class="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label class="text-xs text-slate-500">URL Zapier para Enviar DM (Outbound DM Catch Hook)</label>
+                <input id="setZapDmUrl" placeholder="https://hooks.zapier.com/hooks/catch/..." class="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label class="text-xs text-slate-500">URL Zapier para Responder Comentário (Outbound Comment Catch Hook)</label>
+                <input id="setZapCommentUrl" placeholder="https://hooks.zapier.com/hooks/catch/..." class="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label class="text-xs text-slate-500">URL Zapier para Eventos/Leads (CRM / Planilha / Ações)</label>
+                <input id="setZapEventUrl" placeholder="https://hooks.zapier.com/hooks/catch/..." class="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              </div>
+            </div>
+
+            <div class="flex flex-wrap gap-3">
+              <button onclick="saveZapierSettings()" class="px-5 py-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold">Salvar Configurações Zapier</button>
+              <button onclick="testZapierPing()" class="px-4 py-2 rounded-xl border border-slate-200 text-sm font-semibold hover:bg-slate-50">Testar Webhook de Saída</button>
+            </div>
+          </div>
+
+          <!-- TAGS & CUSTOM FIELDS -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div class="bg-white border border-slate-200 rounded-2xl p-6 space-y-3">
+              <h3 class="font-bold text-slate-900 text-sm">Tags</h3>
+              <div class="flex gap-2">
+                <input id="newTagName" placeholder="Nova tag..." class="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+                <button onclick="createTag()" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold">Adicionar</button>
+              </div>
+              <div id="settingsTagsList" class="flex flex-wrap gap-2"></div>
+            </div>
+
+            <div class="bg-white border border-slate-200 rounded-2xl p-6 space-y-3">
+              <h3 class="font-bold text-slate-900 text-sm">Campos Personalizados</h3>
+              <div class="flex flex-wrap gap-2">
+                <input id="newCfName" placeholder="Nome (ex: Cidade)" class="min-w-[140px] flex-1 rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+                <select id="newCfType" class="rounded-xl border border-slate-200 px-2 py-2 text-sm">
+                  <option value="text">Texto</option>
+                  <option value="email">E-mail</option>
+                  <option value="phone">Telefone</option>
+                  <option value="number">Número</option>
+                </select>
+                <button onclick="createCustomField()" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold">Criar</button>
+              </div>
+              <div id="settingsCfList" class="space-y-1.5 text-xs"></div>
+            </div>
+          </div>
+
+          <!-- BOT FIELDS -->
+          <div class="bg-white border border-slate-200 rounded-2xl p-6 space-y-3">
+            <h3 class="font-bold text-slate-900 text-sm">Bot Fields (Variáveis Globais do Robô)</h3>
+            <p class="text-xs text-slate-500">Use em qualquer mensagem com <code>{{chave}}</code> (ex: <code>{{link_oferta}}</code>, <code>{{cupom}}</code>).</p>
+            <div class="flex flex-wrap gap-2">
+              <input id="newBfName" placeholder="Nome (ex: Cupom)" class="min-w-[140px] flex-1 rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              <input id="newBfValue" placeholder="Valor (ex: INSTA10)" class="min-w-[160px] flex-1 rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              <button onclick="createBotField()" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold">Adicionar</button>
+            </div>
+            <div id="settingsBfList" class="space-y-1.5 text-xs"></div>
+          </div>
+
+          <!-- AUTH & BACKUP -->
+          <div class="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
+            <h3 class="font-bold text-slate-900 text-sm">Login Pessoal & Backup</h3>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <input id="setAuthUser" placeholder="Seu e-mail / usuário" class="rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              <input id="setAuthPass" type="password" placeholder="Nova senha (mín. 6 caracteres)" class="rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              <button onclick="updateCredentials()" class="px-4 py-2 rounded-xl bg-slate-900 text-white text-sm font-semibold">Atualizar Login</button>
+            </div>
+            <div class="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+              <span class="text-xs text-slate-500">Exporte ou restaure seus fluxos, contatos e configurações em JSON.</span>
+              <div class="flex gap-2">
+                <label class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold hover:bg-slate-50 cursor-pointer">
+                  Restaurar Backup (.json)
+                  <input type="file" accept=".json" class="hidden" onchange="restoreBackupFile(event)" />
+                </label>
+                <a href="/api/backup" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold hover:bg-slate-50">Baixar Backup (.json)</a>
+              </div>
+            </div>
           </div>
         </section>
       </main>
     </div>
   </div>
 
-  <script>
-    let appState = null;
-
-    async function loadState() {
-      const res = await fetch('/api/state');
-      appState = await res.json();
-      render();
-    }
-
-    function render() {
-      if (!appState) return;
-      document.getElementById('statComments').textContent = appState.stats.commentsReplied;
-      document.getElementById('statStories').textContent = appState.stats.storiesReplied;
-      document.getElementById('statDms').textContent = appState.stats.dmsSent;
-      document.getElementById('statFlows').textContent = appState.stats.activeFlows;
-      document.getElementById('statTriggersSub').textContent = `${appState.stats.activeAutomations} gatilhos ativos`;
-      document.getElementById('statContacts').textContent = appState.stats.active24hContacts;
-
-      const isProd = appState.mode === 'production';
-      const badge = document.getElementById('modeBadge');
-      badge.textContent = isProd ? '● Modo Produção' : '● Modo Simulação';
-      badge.className = isProd
-        ? 'px-3 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200'
-        : 'px-3 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200';
-
-      document.getElementById('btnSim').className = !isProd ? 'px-3 py-1.5 rounded-lg bg-white shadow-sm text-slate-900' : 'px-3 py-1.5 rounded-lg text-slate-500';
-      document.getElementById('btnProd').className = isProd ? 'px-3 py-1.5 rounded-lg bg-white shadow-sm text-slate-900' : 'px-3 py-1.5 rounded-lg text-slate-500';
-
-      const flowSelect = document.getElementById('autoFlowId');
-      flowSelect.innerHTML = '<option value="">Nenhum fluxo</option>' +
-        appState.flows.map(f => `<option value="${f.id}">${f.name}</option>`).join('');
-
-      document.getElementById('automationsList').innerHTML = appState.automations.map(a => {
-        const btnsHtml = (a.buttons && a.buttons.length > 0)
-          ? `<div class="flex flex-wrap gap-1.5 mt-2">${a.buttons.map(b =>
-              `<span class="text-[11px] px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200">🔘 ${b.title}${b.url ? ' ↗' : ''}</span>`
-            ).join('')}</div>`
-          : '';
-        return `
-          <div class="bg-white border border-slate-200 rounded-2xl p-4 flex items-center justify-between gap-4">
-            <div>
-              <span class="text-xs font-semibold uppercase px-2 py-0.5 rounded bg-purple-50 text-purple-700">${a.type}</span>
-              <span class="font-bold text-sm ml-2">${a.keyword || '(Qualquer texto)'}</span>
-              <p class="text-xs text-slate-500 mt-1">${a.dmText || a.publicReply || ''}</p>
-              ${btnsHtml}
-            </div>
-            <button onclick="deleteAutomation('${a.id}')" class="text-xs text-red-500 hover:underline shrink-0">Excluir</button>
-          </div>
-        `;
-      }).join('');
-
-      document.getElementById('flowsList').innerHTML = appState.flows.map(f => `
-        <div class="bg-white border border-slate-200 rounded-2xl p-4 flex items-center justify-between">
-          <div>
-            <p class="font-bold text-sm">${f.name}</p>
-            <p class="text-xs text-slate-500">${f.steps.length} etapas configuradas</p>
-          </div>
-          <button onclick="deleteFlow('${f.id}')" class="text-xs text-red-500 hover:underline">Excluir</button>
-        </div>
-      `).join('');
-    }
-
-    function showTab(tab) {
-      ['overview', 'automations', 'flows', 'broadcast', 'simulator'].forEach(t => {
-        document.getElementById('tab-' + t).classList.toggle('hidden', t !== tab);
-      });
-      document.querySelectorAll('.nav-btn').forEach(b => {
-        const active = b.dataset.tab === tab;
-        b.className = active
-          ? 'nav-btn text-left px-3 py-2.5 rounded-xl font-medium text-sm bg-purple-50 text-purple-700'
-          : 'nav-btn text-left px-3 py-2.5 rounded-xl font-medium text-sm text-slate-600 hover:bg-slate-100';
-      });
-    }
-
-    async function setMode(mode) {
-      await fetch('/api/mode', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode }) });
-      loadState();
-    }
-
-    function collectAutomationButtons() {
-      const buttons = [];
-      for (let i = 1; i <= 3; i++) {
-        const title = document.getElementById(`autoBtn${i}Title`)?.value.trim() || '';
-        const action = document.getElementById(`autoBtn${i}Action`)?.value.trim() || '';
-        if (!title) continue;
-        const isUrl = /^https?:\/\//i.test(action);
-        buttons.push({
-          title,
-          url: isUrl ? action : '',
-          replyText: isUrl ? '' : action
-        });
-      }
-      return buttons;
-    }
-
-    async function saveAutomation() {
-      const feedback = document.getElementById('autoFormFeedback');
-      feedback.textContent = '';
-
-      const buttons = collectAutomationButtons();
-      const res = await fetch('/api/automations', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          type: document.getElementById('autoType').value,
-          keyword: document.getElementById('autoKeyword').value.trim(),
-          publicReply: document.getElementById('autoPublicReply').value.trim(),
-          dmText: document.getElementById('autoDmText').value.trim(),
-          flowId: document.getElementById('autoFlowId').value,
-          buttons
-        })
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        feedback.className = 'text-xs font-medium text-red-600';
-        feedback.textContent = data.error || 'Erro ao salvar gatilho.';
-        return;
-      }
-
-      document.getElementById('autoKeyword').value = '';
-      document.getElementById('autoPublicReply').value = '';
-      document.getElementById('autoDmText').value = '';
-      for (let i = 1; i <= 3; i++) {
-        document.getElementById(`autoBtn${i}Title`).value = '';
-        document.getElementById(`autoBtn${i}Action`).value = '';
-      }
-
-      feedback.className = 'text-xs font-medium text-emerald-600';
-      feedback.textContent = 'Gatilho salvo com sucesso!';
-      loadState();
-    }
-
-    async function deleteAutomation(id) {
-      await fetch('/api/automations/' + id, { method: 'DELETE' });
-      loadState();
-    }
-
-    async function saveFlow() {
-      const steps = [{
-        id: 'step_1',
-        message: document.getElementById('flowStep1Msg').value.trim(),
-        buttons: []
-      }];
-      const b1 = document.getElementById('flowBtn1').value.trim();
-      const r1 = document.getElementById('flowResp1').value.trim();
-      if (b1) {
-        steps[0].buttons.push({ title: b1, nextStepId: 'step_2' });
-        steps.push({ id: 'step_2', message: r1, buttons: [] });
-      }
-      const b2 = document.getElementById('flowBtn2').value.trim();
-      const r2 = document.getElementById('flowResp2').value.trim();
-      if (b2) {
-        steps[0].buttons.push({ title: b2, nextStepId: 'step_3' });
-        steps.push({ id: 'step_3', message: r2, buttons: [] });
-      }
-      await fetch('/api/flows', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: document.getElementById('flowName').value.trim() || 'Novo Fluxo', steps })
-      });
-      loadState();
-    }
-
-    async function deleteFlow(id) {
-      await fetch('/api/flows/' + id, { method: 'DELETE' });
-      loadState();
-    }
-
-    async function sendBroadcast() {
-      const message = document.getElementById('broadcastMsg').value.trim();
-      if (!message) return;
-      const res = await fetch('/api/broadcast', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message })
-      });
-      const data = await res.json();
-      document.getElementById('broadcastStatus').textContent = `Disparo processado para ${data.sent} contato(s) (${data.mode}).`;
-      loadState();
-    }
-
-    function matchesRuleKeyword(rule, text) {
-      const raw = (rule.keyword || '').trim().toUpperCase();
-      if (!raw) return true;
-      const upper = text.toUpperCase();
-      return raw.split(',').map(k => k.trim()).filter(Boolean).some(k => upper.includes(k));
-    }
-
-    function runSimulation() {
-      const type = document.getElementById('simType').value;
-      const text = document.getElementById('simText').value.trim();
-      const chat = document.getElementById('simChat');
-      chat.innerHTML = `<div class="text-right"><span class="inline-block bg-purple-600 text-white px-3 py-2 rounded-xl">${text}</span></div>`;
-
-      const rule = appState.automations.find(a => a.active && a.type === type && matchesRuleKeyword(a, text));
-      if (!rule) {
-        chat.innerHTML += `<div class="text-slate-400">Nenhum gatilho encontrado para "${text}".</div>`;
-        return;
-      }
-      if (rule.publicReply) {
-        chat.innerHTML += `<div><span class="inline-block bg-pink-50 text-pink-800 px-3 py-2 rounded-xl"><strong>Comentário público:</strong> ${rule.publicReply}</span></div>`;
-      }
-      if (rule.dmText || (rule.buttons && rule.buttons.length > 0)) {
-        const btnsHtml = (rule.buttons || []).map(b =>
-          b.url
-            ? `<a href="${b.url}" target="_blank" class="px-3 py-1 rounded-lg bg-purple-50 text-purple-700 border border-purple-200 text-xs font-medium">${b.title} ↗</a>`
-            : `<button onclick="clickSimAutoBtn('${encodeURIComponent(b.replyText || b.title)}')" class="px-3 py-1 rounded-lg bg-purple-50 text-purple-700 border border-purple-200 text-xs font-medium">${b.title}</button>`
-        ).join(' ');
-        chat.innerHTML += `<div class="space-y-2"><div class="inline-block bg-white border border-slate-200 px-3 py-2 rounded-xl">${rule.dmText || 'Escolha uma opção:'}</div>${btnsHtml ? `<div class="flex flex-wrap gap-2">${btnsHtml}</div>` : ''}</div>`;
-      }
-      if (rule.flowId) {
-        const flow = appState.flows.find(f => f.id === rule.flowId);
-        if (flow && flow.steps[0]) renderSimStep(flow, flow.steps[0]);
-      }
-    }
-
-    function clickSimAutoBtn(encodedReply) {
-      const chat = document.getElementById('simChat');
-      const reply = decodeURIComponent(encodedReply);
-      chat.innerHTML += `<div><div class="inline-block bg-white border border-slate-200 px-3 py-2 rounded-xl">${reply}</div></div>`;
-    }
-
-    function renderSimStep(flow, step) {
-      const chat = document.getElementById('simChat');
-      const btns = (step.buttons || []).map(b =>
-        `<button onclick="clickSimBtn('${flow.id}','${b.nextStepId}')" class="px-3 py-1 rounded-lg bg-purple-50 text-purple-700 border border-purple-200 text-xs font-medium">${b.title}</button>`
-      ).join(' ');
-      chat.innerHTML += `<div class="space-y-2"><div class="inline-block bg-white border border-slate-200 px-3 py-2 rounded-xl">${step.message}</div><div class="flex gap-2">${btns}</div></div>`;
-    }
-
-    function clickSimBtn(flowId, stepId) {
-      const flow = appState.flows.find(f => f.id === flowId);
-      const step = flow?.steps.find(s => s.id === stepId);
-      if (step) renderSimStep(flow, step);
-    }
-
-    loadState();
-  </script>
+  <script src="/flow-builder.js"></script>
+  <script src="/app.js"></script>
 </body>
 </html>
