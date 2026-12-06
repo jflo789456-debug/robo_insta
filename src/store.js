@@ -16,8 +16,14 @@ function createDefaultState() {
       sessionSecret: crypto.randomBytes(32).toString('hex')
     },
     settings: {
-      deliveryEngine: hasMeta ? 'auto' : 'zapier', // 'auto' | 'zapier' | 'meta'
-      igUsername: 'seu_instagram',
+      deliveryEngine: hasMeta ? 'auto' : 'zapier', // 'auto' | 'zapier' | 'meta' | 'zernio'
+      igUsername: 'kledianevalandro.oficial',
+      zernio: {
+        apiKey: (process.env.ZERNIO_API_KEY || '').trim(),
+        accountId: (process.env.ZERNIO_ACCOUNT_ID || '6b0a29dcf7834dd15c6cb5c4').trim(),
+        webhookSecret: (process.env.ZERNIO_WEBHOOK_SECRET || '').trim(),
+        baseUrl: 'https://zernio.com/api/v1'
+      },
       zapier: {
         enabled: true,
         inboundSecret: 'zp_' + crypto.randomBytes(12).toString('hex'),
@@ -413,6 +419,7 @@ function loadState() {
           settings: {
             ...defaults.settings,
             ...(parsed.settings || {}),
+            zernio: { ...defaults.settings.zernio, ...(parsed.settings?.zernio || {}) },
             zapier: { ...defaults.settings.zapier, ...(parsed.settings?.zapier || {}) },
             defaultReply: { ...defaults.settings.defaultReply, ...(parsed.settings?.defaultReply || {}) },
             welcomeMessage: { ...defaults.settings.welcomeMessage, ...(parsed.settings?.welcomeMessage || {}) }

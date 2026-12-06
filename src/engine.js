@@ -73,6 +73,7 @@ function upsertContact(id, data = {}) {
     if (data.lastName) contact.lastName = data.lastName;
     if (data.source && !contact.source) contact.source = data.source;
     if (data.isFollower !== undefined) contact.isFollower = Boolean(data.isFollower);
+    if (data.zernioConversationId) contact.zernioConversationId = data.zernioConversationId;
     if (!contact.chatStatus) contact.chatStatus = 'open';
     if (!Array.isArray(contact.notes)) contact.notes = [];
   }
@@ -134,10 +135,25 @@ async function metaPost(endpoint, body) {
 
 function getDeliveryEngine() {
   const eng = state.settings?.deliveryEngine || 'auto';
-  if (eng === 'zapier' || eng === 'meta') return eng;
+  if (['zapier', 'meta', 'zernio'].includes(eng)) return eng;
+  if (state.settings?.zernio?.apiKey) return 'zernio';
   if (state.settings?.zapier?.outboundDmUrl) return 'zapier';
   if (META_ACCESS_TOKEN) return 'meta';
   return 'zapier';
+}
+
+async function zernioPost(endpoint, body) {
+  const z = state.settings?.zernio || {};
+  const apiKey = (z.apiKey || process.env.ZERNIO_API_KEY || '').trim();
+  if (!apiKey) return { skipped: true, reason: 'Sem ZERNIO_API_KEY' };
+  const base = (z.baseUrl || 'https://zernio.com/api/v1').replace(/\/$/, '');
+  const res = await postJson(`${base}/${endpoint.replace(/^\//, '')}`, body, {
+    Authorization: `Bearer ${apiKey}`
+  });
+  if (!res.ok) {
+    addLog('zernio_error', `Erro Zernio API em ${endpoint} (HTTP ${res.status})`, res.data);
+  }
+  return res;
 }
 
 async function sendZapierEvent(eventName, contact, extra = {}, customUrl = '') {
@@ -182,7 +198,10 @@ async function sendOutboundCommentReply(commentId, text, contact, context = {}) 
 
   const engine = getDeliveryEngine();
   const zapCommentUrl = state.settings?.zapier?.outboundCommentUrl;
-  if (engine === 'zapier' && zapCommentUrl) {
+  if (engine === 'zernio' && context.postId && commentId) {
+    const accountId = state.settings?.zernio?.accountId || '';
+    await zernioPost(`/inbox/comments/${context.postId}`, { accountId, commentId, message: cleanText });
+  } else if (engine === 'zapier' && zapCommentUrl) {
     await postJson(zapCommentUrl, {
       event: 'reply_comment',
       commentId,
@@ -238,6 +257,34 @@ async function sendOutboundDM(contact, msgData, context = {}) {
 
   const engine = getDeliveryEngine();
   const zapDmUrl = state.settings?.zapier?.outboundDmUrl;
+
+  if (engine === 'zernio') {
+    const accountId = state.settings?.zernio?.accountId || '';
+    const zButtons = buttons.slice(0, 3).map(b => {
+      const title = String(b.title || 'Opção').slice(0, 20);
+      if (b.type === 'url' && /^https?:\/\//i.test(b.url)) {
+        return { type: 'web_url', url: b.url, title };
+      }
+      return {
+        type: 'postback',
+        title,
+        payload: b.type === 'flow' && b.targetFlowId
+          ? `GOTO_FLOW:${b.targetFlowId}`
+          : `FLOW_NODE:${context.flowId || ''}:${b.nextNodeId || ''}`
+      };
+    });
+    const payload = { accountId, message: text || 'Escolha uma opção:' };
+    if (zButtons.length > 0) payload.buttons = zButtons;
+
+    if (context.commentId && context.postId) {
+      await zernioPost(`/inbox/comments/${context.postId}/${context.commentId}/private-reply`, payload);
+    } else if (context.conversationId || contact.zernioConversationId) {
+      const convId = context.conversationId || contact.zernioConversationId;
+      await zernioPost(`/inbox/conversations/${convId}/messages`, payload);
+    }
+    persistState();
+    return;
+  }
 
   if (engine === 'zapier' && zapDmUrl) {
     await postJson(zapDmUrl, {
@@ -640,7 +687,13 @@ async function handleIncomingEvent(event) {
   const username = String(event.username || 'Seguidor').trim();
   const text = String(event.text || '').trim();
   const trace = [];
-  const context = { simulate: Boolean(event.simulate), trace, commentId: event.commentId || '' };
+  const context = {
+    simulate: Boolean(event.simulate),
+    trace,
+    commentId: event.commentId || '',
+    postId: event.postId || '',
+    conversationId: event.conversationId || ''
+  };
 
   if (event.eventId && !event.simulate && isDuplicateEvent(event.eventId)) {
     return { skipped: true, reason: 'Evento duplicado' };
@@ -650,7 +703,8 @@ async function handleIncomingEvent(event) {
     username,
     firstName: event.firstName || username,
     source: type,
-    isFollower: event.isFollower
+    isFollower: event.isFollower,
+    zernioConversationId: event.conversationId || ''
   });
 
   if (isNew) {
