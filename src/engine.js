@@ -142,6 +142,38 @@ function getDeliveryEngine() {
   return 'zapier';
 }
 
+async function zernioGet(endpoint) {
+  const z = state.settings?.zernio || {};
+  const apiKey = (z.apiKey || process.env.ZERNIO_API_KEY || '').trim();
+  if (!apiKey) return { ok: false };
+  const base = (z.baseUrl || 'https://zernio.com/api/v1').replace(/\/$/, '');
+  try {
+    const res = await fetch(`${base}/${endpoint.replace(/^\//, '')}`, {
+      headers: { Authorization: `Bearer ${apiKey}` }
+    });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, data };
+  } catch {
+    return { ok: false };
+  }
+}
+
+async function resolveZernioConversationId(accountId, contact) {
+  if (contact.zernioConversationId) return contact.zernioConversationId;
+  const res = await zernioGet(`/inbox/conversations?accountId=${encodeURIComponent(accountId)}&limit=50`);
+  const list = res.data?.conversations || res.data?.data || [];
+  const match = list.find(c =>
+    String(c.participantId) === String(contact.id) ||
+    (contact.username && String(c.participantUsername || '').toLowerCase() === String(contact.username).toLowerCase())
+  );
+  if (match?.id || match?._id) {
+    contact.zernioConversationId = String(match.id || match._id);
+    persistState();
+    return contact.zernioConversationId;
+  }
+  return '';
+}
+
 async function zernioPost(endpoint, body) {
   const z = state.settings?.zernio || {};
   const apiKey = (z.apiKey || process.env.ZERNIO_API_KEY || '').trim();
@@ -276,15 +308,16 @@ async function sendOutboundDM(contact, msgData, context = {}) {
     const payload = { accountId, message: text || 'Escolha uma opção:' };
     if (zButtons.length > 0) payload.buttons = zButtons;
 
+    let sentViaPrivateReply = false;
     if (context.commentId && context.postId) {
       const prRes = await zernioPost(`/inbox/comments/${context.postId}/${context.commentId}/private-reply`, payload);
-      if (!prRes.ok && (context.conversationId || contact.zernioConversationId)) {
-        const convId = context.conversationId || contact.zernioConversationId;
+      sentViaPrivateReply = Boolean(prRes.ok);
+    }
+    if (!sentViaPrivateReply) {
+      const convId = context.conversationId || await resolveZernioConversationId(accountId, contact);
+      if (convId) {
         await zernioPost(`/inbox/conversations/${convId}/messages`, payload);
       }
-    } else if (context.conversationId || contact.zernioConversationId) {
-      const convId = context.conversationId || contact.zernioConversationId;
-      await zernioPost(`/inbox/conversations/${convId}/messages`, payload);
     }
     persistState();
     return;
