@@ -103,7 +103,9 @@ app.post('/api/zernio/webhook', async (req, res) => {
       const comment = data.comment || data;
       const author = comment.author || comment.from || {};
       const senderId = String(author.id || author.platformUserId || comment.senderId || '').trim();
+      const uname = String(author.username || author.name || 'Seguidor').trim();
       if (!senderId) return;
+      if (state.settings?.igUsername && uname.toLowerCase() === state.settings.igUsername.toLowerCase()) return;
       await handleIncomingEvent({
         type: 'comment',
         senderId,
@@ -122,7 +124,9 @@ app.post('/api/zernio/webhook', async (req, res) => {
       if (msg.isFromSelf || msg.direction === 'outbound' || eventName === 'message.sent') return;
       const sender = msg.sender || data.sender || data.contact || {};
       const senderId = String(sender.id || sender.platformUserId || msg.senderId || data.senderId || '').trim();
+      const uname = String(sender.username || sender.name || 'Seguidor').trim();
       if (!senderId) return;
+      if (state.settings?.igUsername && uname.toLowerCase() === state.settings.igUsername.toLowerCase()) return;
       const convId = String(msg.conversationId || data.conversationId || data.conversation?.id || '');
       const payload = String(msg.payload || data.payload || msg.postback?.payload || '');
       const text = String(msg.text || msg.message || data.text || msg.postback?.title || '');
@@ -198,6 +202,7 @@ app.post('/webhook', async (req, res) => {
   res.sendStatus(200);
   console.log('📥 Webhook Meta:', JSON.stringify(req.body));
   if (state.mode !== 'production') return;
+  if (getDeliveryEngine() === 'zernio') return; // Evita disparo duplo quando o motor ativo é a Zernio
 
   try {
     // Suporta payload direto estilo Zapier enviado para /webhook
