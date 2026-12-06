@@ -295,7 +295,7 @@ async function sendOutboundDM(contact, msgData, context = {}) {
     const zButtons = buttons.slice(0, 3).map(b => {
       const title = String(b.title || 'Opção').slice(0, 20);
       if (b.type === 'url' && /^https?:\/\//i.test(b.url)) {
-        return { type: 'web_url', url: b.url, title };
+        return { type: 'url', url: b.url, title };
       }
       return {
         type: 'postback',
@@ -367,7 +367,7 @@ async function sendOutboundDM(contact, msgData, context = {}) {
     const templateButtons = buttons.slice(0, 3).map(b => {
       const title = String(b.title || 'Opção').slice(0, 20);
       if (b.type === 'url' && /^https?:\/\//i.test(b.url)) {
-        return { type: 'web_url', url: b.url, title };
+        return { type: 'url', url: b.url, title };
       }
       return {
         type: 'postback',
