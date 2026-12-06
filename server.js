@@ -102,6 +102,7 @@ app.post('/api/zernio/webhook', async (req, res) => {
     if (eventName.includes('comment')) {
       const comment = data.comment || data;
       const author = comment.author || comment.from || {};
+      if (author.isOwnAccount) return;
       const senderId = String(author.id || author.platformUserId || comment.senderId || '').trim();
       const uname = String(author.username || author.name || 'Seguidor').trim();
       if (!senderId) return;
@@ -113,7 +114,7 @@ app.post('/api/zernio/webhook', async (req, res) => {
         firstName: author.name || author.username || '',
         text: comment.text || comment.message || '',
         commentId: String(comment.id || comment.commentId || ''),
-        postId: String(comment.postId || data.postId || comment.mediaId || comment.post?.id || data.post?.id || ''),
+        postId: String(comment.postId || comment.platformPostId || data.post?.platformPostId || data.postId || comment.mediaId || comment.post?.id || data.post?.id || ''),
         eventId: comment.id ? `zernio_comment:${comment.id}` : ''
       });
       return;
@@ -128,8 +129,8 @@ app.post('/api/zernio/webhook', async (req, res) => {
       if (!senderId) return;
       if (state.settings?.igUsername && uname.toLowerCase() === state.settings.igUsername.toLowerCase()) return;
       const convId = String(msg.conversationId || data.conversationId || data.conversation?.id || '');
-      const payload = String(msg.payload || data.payload || msg.postback?.payload || '');
-      const text = String(msg.text || msg.message || data.text || msg.postback?.title || '');
+      const payload = String(b.metadata?.postbackPayload || msg.payload || data.payload || msg.postback?.payload || '');
+      const text = String(msg.text || msg.message || data.text || b.metadata?.postbackTitle || msg.postback?.title || '');
 
       await handleIncomingEvent({
         type: msg.isStoryReply || data.isStory ? 'story' : 'dm',
