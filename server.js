@@ -88,6 +88,61 @@ app.post('/api/auth/update', requireAuth, (req, res) => {
   res.json({ ok: true, username });
 });
 
+// --- ZERNIO INBOUND WEBHOOK ---
+app.post('/api/zernio/webhook', async (req, res) => {
+  res.sendStatus(200);
+  console.log('📥 Zernio Webhook:', JSON.stringify(req.body));
+  if (state.mode !== 'production') return;
+
+  try {
+    const b = req.body || {};
+    const eventName = String(b.event || b.type || '').toLowerCase();
+    const data = b.data || b;
+
+    if (eventName.includes('comment')) {
+      const comment = data.comment || data;
+      const author = comment.author || comment.from || {};
+      const senderId = String(author.id || author.platformUserId || comment.senderId || '').trim();
+      if (!senderId) return;
+      await handleIncomingEvent({
+        type: 'comment',
+        senderId,
+        username: author.username || author.name || 'Seguidor',
+        firstName: author.name || author.username || '',
+        text: comment.text || comment.message || '',
+        commentId: String(comment.id || comment.commentId || ''),
+        postId: String(comment.postId || data.postId || comment.mediaId || ''),
+        eventId: comment.id ? `zernio_comment:${comment.id}` : ''
+      });
+      return;
+    }
+
+    if (eventName.includes('postback') || eventName.includes('message')) {
+      const msg = data.message || data;
+      if (msg.isFromSelf || msg.direction === 'outbound' || eventName === 'message.sent') return;
+      const sender = msg.sender || data.sender || data.contact || {};
+      const senderId = String(sender.id || sender.platformUserId || msg.senderId || data.senderId || '').trim();
+      if (!senderId) return;
+      const convId = String(msg.conversationId || data.conversationId || data.conversation?.id || '');
+      const payload = String(msg.payload || data.payload || msg.postback?.payload || '');
+      const text = String(msg.text || msg.message || data.text || msg.postback?.title || '');
+
+      await handleIncomingEvent({
+        type: msg.isStoryReply || data.isStory ? 'story' : 'dm',
+        senderId,
+        username: sender.username || sender.name || 'Seguidor',
+        firstName: sender.name || sender.username || '',
+        text,
+        payload,
+        conversationId: convId,
+        eventId: msg.id ? `zernio_msg:${msg.id}` : ''
+      });
+    }
+  } catch (err) {
+    console.error('Erro no Zernio webhook:', err);
+  }
+});
+
 // --- ZAPIER INBOUND WEBHOOK ---
 app.post('/api/zapier/incoming', async (req, res) => {
   const providedSecret = req.headers['x-zapier-secret'] || req.query.secret || req.body?.secret || '';
@@ -253,6 +308,9 @@ app.post('/api/settings', requireAuth, (req, res) => {
   if (b.brandName) state.brandName = String(b.brandName).trim();
   if (b.deliveryEngine) state.settings.deliveryEngine = b.deliveryEngine;
   if (b.igUsername !== undefined) state.settings.igUsername = String(b.igUsername).trim().replace(/^@/, '');
+  if (b.zernio) {
+    state.settings.zernio = { ...state.settings.zernio, ...b.zernio };
+  }
   if (b.zapier) {
     state.settings.zapier = { ...state.settings.zapier, ...b.zapier };
   }
