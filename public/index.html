@@ -536,10 +536,21 @@
                 <p class="text-xs text-slate-500">Conecte seus Zaps do Instagram ao InstaFlow nos dois sentidos.</p>
               </div>
               <select id="setDeliveryEngine" class="rounded-xl border border-slate-200 px-3 py-2 text-sm font-medium">
-                <option value="zapier">Motor: Zapier Webhooks</option>
+                <option value="zernio">Motor: Zernio API</option>
                 <option value="meta">Motor: Meta API Direta</option>
+                <option value="zapier">Motor: Zapier Webhooks</option>
                 <option value="auto">Motor: Automático</option>
               </select>
+            </div>
+
+            <div class="p-4 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-2 text-xs">
+              <div class="font-semibold text-indigo-900">Zernio API & Webhook (Recomendado)</div>
+              <p class="text-indigo-700">Na Zernio, cadastre um Webhook apontando para:</p>
+              <code id="zernioWebhookUrl" class="block bg-white border border-indigo-200 rounded-lg px-3 py-2 text-indigo-700 font-mono select-all"></code>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1">
+                <input id="setZernioApiKey" type="password" placeholder="Zernio API Key (sk_...)" class="rounded-lg border border-indigo-200 px-3 py-1.5 bg-white" />
+                <input id="setZernioAccountId" placeholder="Zernio Account ID" class="rounded-lg border border-indigo-200 px-3 py-1.5 bg-white" />
+              </div>
             </div>
 
             <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs">

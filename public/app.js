@@ -133,7 +133,7 @@ function renderAll() {
     : 'px-2.5 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200';
   document.getElementById('btnSim').className = !isProd ? 'px-3 py-1 rounded-lg bg-white shadow-sm text-slate-900' : 'px-3 py-1 rounded-lg text-slate-500';
   document.getElementById('btnProd').className = isProd ? 'px-3 py-1 rounded-lg bg-white shadow-sm text-slate-900' : 'px-3 py-1 rounded-lg text-slate-500';
-  document.getElementById('engineBadge').textContent = `Motor: ${s.deliveryEngine === 'meta' ? 'Meta API' : 'Zapier'}`;
+  document.getElementById('engineBadge').textContent = `Motor: ${s.deliveryEngine === 'zernio' ? 'Zernio API' : s.deliveryEngine === 'meta' ? 'Meta API' : 'Zapier'}`;
 
   // Home stats
   document.getElementById('statTotalContacts').textContent = s.stats.totalContacts;
@@ -955,6 +955,9 @@ async function runSimulation(payloadOverride = null, labelOverride = '') {
 function renderSettings() {
   const s = window.appState;
   const origin = window.location.origin;
+  if (document.getElementById('zernioWebhookUrl')) document.getElementById('zernioWebhookUrl').textContent = `${origin}/api/zernio/webhook`;
+  if (document.getElementById('setZernioApiKey')) document.getElementById('setZernioApiKey').value = s.settings?.zernio?.apiKey || '';
+  if (document.getElementById('setZernioAccountId')) document.getElementById('setZernioAccountId').value = s.settings?.zernio?.accountId || '';
   document.getElementById('zapierInboundUrl').textContent = `${origin}/api/zapier/incoming`;
   document.getElementById('zapierInboundSecret').textContent = s.settings?.zapier?.inboundSecret || '';
   document.getElementById('setDeliveryEngine').value = s.settings?.deliveryEngine || 'zapier';
@@ -993,6 +996,10 @@ async function saveZapierSettings() {
     body: JSON.stringify({
       deliveryEngine: document.getElementById('setDeliveryEngine').value,
       igUsername: document.getElementById('setIgUsername')?.value.trim() || '',
+      zernio: {
+        apiKey: document.getElementById('setZernioApiKey')?.value.trim() || '',
+        accountId: document.getElementById('setZernioAccountId')?.value.trim() || ''
+      },
       zapier: {
         outboundDmUrl: document.getElementById('setZapDmUrl').value.trim(),
         outboundCommentUrl: document.getElementById('setZapCommentUrl').value.trim(),
