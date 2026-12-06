@@ -1,9 +1,29 @@
 const express = require('express');
 const path = require('path');
-const fs = require('fs');
+const cors = require('cors');
+
+const { state, persistState, addLog, getActive24hContacts } = require('./src/store');
+const {
+  hashPassword,
+  getAuthConfig,
+  checkCredentials,
+  createSessionCookieHeader,
+  clearSessionCookieHeader,
+  getAuthenticatedUser
+} = require('./src/auth');
+const {
+  upsertContact,
+  sendOutboundDM,
+  sendZapierEvent,
+  executeFlow,
+  handleIncomingEvent,
+  startSequenceScheduler,
+  getDeliveryEngine
+} = require('./src/engine');
 
 const app = express();
-app.use(express.json());
+app.use(cors());
+app.use(express.json({ limit: '5mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 const PORT = process.env.PORT || 3000;
@@ -11,367 +31,109 @@ const META_ACCESS_TOKEN = (process.env.META_ACCESS_TOKEN || '').trim();
 const VERIFY_TOKEN = (process.env.VERIFY_TOKEN || 'mvt_webhook_2026').trim();
 const IG_USER_ID = (process.env.IG_USER_ID || '').trim();
 
-const DATA_DIR = path.join(__dirname, 'data');
-const STATE_FILE = path.join(DATA_DIR, 'state.json');
-
-const DEFAULT_STATE = {
-  mode: META_ACCESS_TOKEN ? 'production' : 'simulation',
-  stats: {
-    commentsReplied: 0,
-    storiesReplied: 0,
-    dmsSent: 0
-  },
-  automations: [
-    {
-      id: 'auto_1',
-      type: 'comment',
-      keyword: 'QUERO',
-      publicReply: 'Te enviei as informações no Direct! 😊',
-      dmText: 'Olá! Vi seu comentário. Clique abaixo para escolher o que você precisa:',
-      flowId: 'flow_1',
-      buttons: [],
-      active: true
-    },
-    {
-      id: 'auto_2',
-      type: 'story',
-      keyword: 'EU QUERO',
-      publicReply: '',
-      dmText: 'Obrigada por responder meu Story! Segue o acesso:',
-      flowId: '',
-      buttons: [],
-      active: true
-    },
-    {
-      id: 'auto_3',
-      type: 'dm',
-      keyword: 'PRECO',
-      publicReply: '',
-      dmText: 'Nossos planos começam a partir de R$ 97. Quer ver os detalhes?',
-      flowId: 'flow_1',
-      buttons: [],
-      active: true
-    }
-  ],
-  flows: [
-    {
-      id: 'flow_1',
-      name: 'Fluxo de Boas-Vindas e Oferta',
-      steps: [
-        {
-          id: 'step_1',
-          message: 'Como posso te ajudar hoje? Escolha uma opção:',
-          buttons: [
-            { title: 'Ver Oferta', nextStepId: 'step_2' },
-            { title: 'Falar com Suporte', nextStepId: 'step_3' }
-          ]
-        },
-        {
-          id: 'step_2',
-          message: 'Perfeito! Acesse a oferta completa aqui: https://mentoriamvt.com/',
-          buttons: []
-        },
-        {
-          id: 'step_3',
-          message: 'Certo! Já avisei nossa equipe e logo responderemos por aqui.',
-          buttons: []
-        }
-      ]
-    }
-  ],
-  contacts: []
-};
-
-function loadInitialState() {
-  try {
-    if (fs.existsSync(STATE_FILE)) {
-      const raw = fs.readFileSync(STATE_FILE, 'utf8');
-      const parsed = JSON.parse(raw);
-      return {
-        mode: parsed.mode === 'simulation' || parsed.mode === 'production'
-          ? parsed.mode
-          : (META_ACCESS_TOKEN ? 'production' : 'simulation'),
-        stats: {
-          commentsReplied: Number(parsed.stats?.commentsReplied || 0),
-          storiesReplied: Number(parsed.stats?.storiesReplied || 0),
-          dmsSent: Number(parsed.stats?.dmsSent || 0)
-        },
-        automations: Array.isArray(parsed.automations)
-          ? parsed.automations.map(a => ({ ...a, buttons: Array.isArray(a.buttons) ? a.buttons : [] }))
-          : [],
-        flows: Array.isArray(parsed.flows) ? parsed.flows : DEFAULT_STATE.flows,
-        contacts: Array.isArray(parsed.contacts) ? parsed.contacts : []
-      };
-    }
-  } catch (err) {
-    console.error('Erro ao carregar state.json, usando estado padrão:', err.message);
+function requireAuth(req, res, next) {
+  const user = getAuthenticatedUser(req, state);
+  if (!user) {
+    return res.status(401).json({ error: 'Não autenticado. Faça login para continuar.' });
   }
-  return JSON.parse(JSON.stringify(DEFAULT_STATE));
+  req.authUser = user;
+  next();
 }
 
-const state = loadInitialState();
+// --- HEALTH ---
+app.get('/health', (req, res) => {
+  res.json({ ok: true, brand: state.brandName, mode: state.mode });
+});
 
-function persistState() {
-  try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2), 'utf8');
-  } catch (err) {
-    console.error('Erro ao salvar state.json:', err.message);
-  }
-}
-
-// Deduplicação simples de eventos recentes (evita disparo duplo em reenvios da Meta)
-const recentEventIds = new Map();
-function isDuplicateEvent(eventId) {
-  if (!eventId) return false;
-  const now = Date.now();
-  for (const [key, ts] of recentEventIds.entries()) {
-    if (now - ts > 10 * 60 * 1000) recentEventIds.delete(key);
-  }
-  if (recentEventIds.has(eventId)) return true;
-  recentEventIds.set(eventId, now);
-  return false;
-}
-
-// Retorna apenas automações ativas e com alguma ação configurada
-function getValidAutomationsByType(type) {
-  return (state.automations || []).filter(a => {
-    if (!a || a.active !== true || a.type !== type) return false;
-    const hasFlow = Boolean(a.flowId && (state.flows || []).some(f => f.id === a.flowId));
-    const hasText = Boolean(String(a.dmText || '').trim() || String(a.publicReply || '').trim());
-    const hasButtons = Array.isArray(a.buttons) && a.buttons.length > 0;
-    return hasFlow || hasText || hasButtons;
+// --- AUTH ---
+app.get('/api/auth/status', (req, res) => {
+  const session = getAuthenticatedUser(req, state);
+  const { username } = getAuthConfig(state);
+  res.json({
+    authenticated: Boolean(session),
+    username: session ? session.user : username,
+    brandName: state.brandName || 'InstaFlow'
   });
-}
+});
 
-// Suporta múltiplas palavras-chave separadas por vírgula; vazio = qualquer texto
-function matchesKeyword(rule, upperText) {
-  const rawKw = String(rule?.keyword || '').trim().toUpperCase();
-  if (!rawKw) return true;
-  const keywords = rawKw
-    .split(',')
-    .map(k => k.trim())
-    .filter(Boolean);
-  if (keywords.length === 0) return true;
-  return keywords.some(kw => upperText.includes(kw));
-}
+app.post('/api/auth/login', (req, res) => {
+  const { username, password } = req.body || {};
+  if (!checkCredentials(state, username, password)) {
+    return res.status(401).json({ error: 'Usuário ou senha inválidos.' });
+  }
+  const { username: validUser, secret } = getAuthConfig(state);
+  res.setHeader('Set-Cookie', createSessionCookieHeader(validUser, secret));
+  res.json({ ok: true, username: validUser });
+});
 
-// Normaliza botões vindos do frontend (até 3)
-function normalizeButtons(rawButtons) {
-  if (!Array.isArray(rawButtons)) return [];
-  return rawButtons
-    .slice(0, 3)
-    .map((btn, idx) => {
-      const title = String(btn?.title || btn?.label || btn?.text || '').trim().slice(0, 20);
-      const url = String(btn?.url || btn?.link || '').trim();
-      const replyText = String(btn?.replyText || btn?.reply_text || btn?.response || '').trim();
-      const nextStepId = String(btn?.nextStepId || btn?.next_step_id || '').trim();
-      if (!title) return null;
-      return {
-        id: btn?.id || `btn_${Date.now()}_${idx}`,
-        title,
-        url,
-        replyText,
-        nextStepId
-      };
-    })
-    .filter(Boolean);
-}
+app.post('/api/auth/logout', (req, res) => {
+  res.setHeader('Set-Cookie', clearSessionCookieHeader());
+  res.json({ ok: true });
+});
 
-// Registra contato na janela de 24h
-function upsertContact(id, username = 'Seguidor') {
-  if (!id) return;
-  const cleanId = String(id).trim();
-  if (!cleanId) return;
-  const now = Date.now();
-  const idx = state.contacts.findIndex(c => String(c.id) === cleanId);
-  if (idx >= 0) {
-    state.contacts[idx].lastInteraction = now;
-    if (username && username !== 'Seguidor') state.contacts[idx].username = username;
-  } else {
-    state.contacts.unshift({ id: cleanId, username, lastInteraction: now });
+app.post('/api/auth/update', requireAuth, (req, res) => {
+  const { newUsername, newPassword } = req.body || {};
+  if (newUsername && String(newUsername).trim()) {
+    state.auth.username = String(newUsername).trim();
+  }
+  if (newPassword && String(newPassword).trim()) {
+    if (String(newPassword).trim().length < 6) {
+      return res.status(400).json({ error: 'A senha deve ter pelo menos 6 caracteres.' });
+    }
+    state.auth.passwordHash = hashPassword(String(newPassword).trim());
   }
   persistState();
-}
+  const { username, secret } = getAuthConfig(state);
+  res.setHeader('Set-Cookie', createSessionCookieHeader(username, secret));
+  res.json({ ok: true, username });
+});
 
-function getActive24hContacts() {
-  const limit = Date.now() - 24 * 60 * 60 * 1000;
-  return state.contacts.filter(c => c.lastInteraction >= limit);
-}
-
-// --- FUNÇÕES DA API OFICIAL DA META ---
-async function metaPost(endpoint, body) {
-  if (!META_ACCESS_TOKEN) return { skipped: true, reason: 'Sem META_ACCESS_TOKEN' };
-  const apiBase = META_ACCESS_TOKEN.startsWith('IG')
-    ? 'https://graph.instagram.com/v21.0'
-    : 'https://graph.facebook.com/v21.0';
-  const url = `${apiBase}/${endpoint}?access_token=${encodeURIComponent(META_ACCESS_TOKEN)}`;
-
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body)
-  });
-  const data = await res.json();
-  if (!res.ok) console.error('Erro Meta API:', JSON.stringify(data));
-  return data;
-}
-
-async function replyComment(commentId, message) {
-  const cleanMsg = String(message || '').trim();
-  if (!commentId || !cleanMsg) return;
-  await metaPost(`${commentId}/replies`, { message: cleanMsg });
-  state.stats.commentsReplied++;
-  persistState();
-}
-
-async function sendDM(recipient, text, buttons = []) {
-  const cleanText = String(text || '').trim();
-  const validButtons = normalizeButtons(buttons);
-  if (!recipient || (!cleanText && validButtons.length === 0)) return;
-
-  const recipientObj = typeof recipient === 'string' ? { id: recipient } : recipient;
-  const senderEndpoint = IG_USER_ID ? `${IG_USER_ID}/messages` : 'me/messages';
-
-  const urlButtons = validButtons.filter(b => /^https?:\/\//i.test(b.url));
-  const replyButtons = validButtons.filter(b => !/^https?:\/\//i.test(b.url));
-
-  // Se houver botões com URL, envia template de botão (Instagram)
-  if (urlButtons.length > 0) {
-    const payload = {
-      recipient: recipientObj,
-      message: {
-        attachment: {
-          type: 'template',
-          payload: {
-            template_type: 'button',
-            text: (cleanText || 'Escolha uma opção abaixo:').slice(0, 640),
-            buttons: urlButtons.slice(0, 3).map(b => ({
-              type: 'web_url',
-              url: b.url,
-              title: b.title
-            }))
-          }
-        }
-      }
-    };
-    await metaPost(senderEndpoint, payload);
-    state.stats.dmsSent++;
-    persistState();
-    return;
+// --- ZAPIER INBOUND WEBHOOK ---
+app.post('/api/zapier/incoming', async (req, res) => {
+  const providedSecret = req.headers['x-zapier-secret'] || req.query.secret || req.body?.secret || '';
+  const expectedSecret = state.settings?.zapier?.inboundSecret;
+  if (expectedSecret && providedSecret && providedSecret !== expectedSecret) {
+    return res.status(403).json({ error: 'Zapier secret inválido.' });
   }
 
-  const payload = {
-    recipient: recipientObj,
-    message: {
-      text: cleanText || 'Escolha uma opção:'
-    }
-  };
+  const b = req.body || {};
+  const normalizedType = String(b.type || b.event || b.channel || 'dm').toLowerCase();
+  const type = normalizedType.includes('comment')
+    ? 'comment'
+    : normalizedType.includes('story')
+      ? 'story'
+      : normalizedType.includes('zapier') || b.flowId
+        ? 'zapier_trigger'
+        : 'dm';
 
-  if (replyButtons.length > 0) {
-    payload.message.quick_replies = replyButtons.slice(0, 3).map(btn => ({
-      content_type: 'text',
-      title: btn.title,
-      payload: btn.nextStepId
-        ? `FLOW_STEP:${btn.nextStepId}`
-        : `BTN_REPLY:${encodeURIComponent(btn.replyText || btn.title)}`
-    }));
+  try {
+    const result = await handleIncomingEvent({
+      type,
+      senderId: b.senderId || b.fromId || b.user_id || b.ig_id || b.username || `zp_${Date.now()}`,
+      username: b.username || b.user_name || 'Seguidor',
+      firstName: b.firstName || b.first_name || b.name || '',
+      text: b.text || b.message || b.comment || '',
+      commentId: b.commentId || b.comment_id || '',
+      postId: b.postId || b.media_id || '',
+      flowId: b.flowId || '',
+      payload: b.payload || '',
+      refParam: b.ref || b.refParam || '',
+      eventId: b.eventId || b.id || ''
+    });
+    res.json({ ok: true, result });
+  } catch (err) {
+    console.error('Erro no Zapier incoming:', err);
+    res.status(500).json({ error: err.message });
   }
+});
 
-  await metaPost(senderEndpoint, payload);
-  state.stats.dmsSent++;
-  persistState();
-}
-
-async function sendFlowStep(recipient, flowId, stepId) {
-  if (!flowId) return;
-  const flow = (state.flows || []).find(f => f.id === flowId);
-  if (!flow || !Array.isArray(flow.steps) || flow.steps.length === 0) return;
-  const step = stepId ? flow.steps.find(s => s.id === stepId) : flow.steps[0];
-  if (!step || !String(step.message || '').trim()) return;
-  await sendDM(recipient, step.message, step.buttons || []);
-}
-
-async function processIncomingMessageEvent(msgEvent) {
-  const senderId = String(msgEvent?.sender?.id || '').trim();
-  if (!senderId || (IG_USER_ID && senderId === IG_USER_ID)) return;
-  if (msgEvent?.message?.is_echo) return;
-
-  const mid = msgEvent?.message?.mid;
-  if (mid && isDuplicateEvent(`msg:${mid}`)) {
-    console.log(`⏭️ Evento duplicado ignorado (${mid})`);
-    return;
-  }
-
-  upsertContact(senderId);
-
-  const qrPayload = String(msgEvent?.message?.quick_reply?.payload || '');
-  if (qrPayload.startsWith('FLOW_STEP:')) {
-    const targetStepId = qrPayload.replace('FLOW_STEP:', '');
-    for (const flow of state.flows || []) {
-      const step = (flow.steps || []).find(s => s.id === targetStepId);
-      if (step) {
-        await sendDM(senderId, step.message, step.buttons || []);
-        break;
-      }
-    }
-    return;
-  }
-
-  if (qrPayload.startsWith('BTN_REPLY:')) {
-    const replyText = decodeURIComponent(qrPayload.replace('BTN_REPLY:', '')).trim();
-    if (replyText) {
-      await sendDM(senderId, replyText);
-    }
-    return;
-  }
-
-  const rawText = String(msgEvent?.message?.text || '').trim().toUpperCase();
-  if (!rawText) return;
-
-  const isStoryReply = Boolean(
-    msgEvent?.message?.reply_to?.story ||
-    (msgEvent?.message?.attachments || []).some(a => a.type === 'story_mention')
-  );
-
-  const targetType = isStoryReply ? 'story' : 'dm';
-  const activeRules = getValidAutomationsByType(targetType);
-
-  if (activeRules.length === 0) {
-    console.log(`ℹ️ Nenhum gatilho ativo de ${targetType} para "${rawText}". Nenhuma mensagem enviada.`);
-    return;
-  }
-
-  const rule = activeRules.find(a => matchesKeyword(a, rawText));
-
-  if (!rule) {
-    console.log(`ℹ️ Mensagem de ${senderId} ("${rawText}") não corresponde a nenhum gatilho ativo de ${targetType}.`);
-    return;
-  }
-
-  console.log(`📩 ${isStoryReply ? 'Story' : 'DM'} capturada de ${senderId} | Gatilho: ${rule.keyword || '(qualquer texto)'}`);
-  if (isStoryReply) {
-    state.stats.storiesReplied++;
-    persistState();
-  }
-  if (String(rule.dmText || '').trim() || (Array.isArray(rule.buttons) && rule.buttons.length > 0)) {
-    await sendDM(senderId, rule.dmText, rule.buttons || []);
-  }
-  if (rule.flowId) {
-    await sendFlowStep(senderId, rule.flowId);
-  }
-}
-
-// --- WEBHOOK META ---
+// --- META / HYBRID WEBHOOK ---
 app.get('/webhook', (req, res) => {
   const mode = req.query['hub.mode'];
   const token = req.query['hub.verify_token'];
   const challenge = req.query['hub.challenge'];
 
   if (mode === 'subscribe' && token === VERIFY_TOKEN) {
-    console.log('✅ Webhook verificado pela Meta');
     return res.status(200).send(challenge);
   }
   return res.sendStatus(403);
@@ -379,60 +141,44 @@ app.get('/webhook', (req, res) => {
 
 app.post('/webhook', async (req, res) => {
   res.sendStatus(200);
-  console.log('📥 Webhook recebido:', JSON.stringify(req.body));
   if (state.mode !== 'production') return;
 
   try {
+    // Suporta payload direto estilo Zapier enviado para /webhook
+    if (!req.body?.entry && (req.body?.text || req.body?.message || req.body?.type)) {
+      await handleIncomingEvent({
+        type: req.body.type || 'dm',
+        senderId: req.body.senderId || req.body.fromId || req.body.username,
+        username: req.body.username || 'Seguidor',
+        text: req.body.text || req.body.message || '',
+        commentId: req.body.commentId || '',
+        postId: req.body.postId || ''
+      });
+      return;
+    }
+
     const entries = req.body?.entry || [];
     for (const entry of entries) {
       for (const change of entry.changes || []) {
         if (change.field === 'comments') {
           const val = change.value || {};
           const fromId = String(val.from?.id || '').trim();
-          const username = val.from?.username || 'Seguidor';
-          const rawText = String(val.text || '').trim().toUpperCase();
-          const commentId = String(val.id || '').trim();
-
           if (!fromId || (IG_USER_ID && fromId === IG_USER_ID)) continue;
-          if (!rawText) continue;
-
-          if (commentId && isDuplicateEvent(`comment:${commentId}`)) {
-            console.log(`⏭️ Comentário duplicado ignorado (${commentId})`);
-            continue;
-          }
-
-          upsertContact(fromId, username);
-
-          const activeCommentRules = getValidAutomationsByType('comment');
-          if (activeCommentRules.length === 0) {
-            console.log(`ℹ️ Nenhum gatilho ativo de comment para comentário de @${username}. Nenhuma ação tomada.`);
-            continue;
-          }
-
-          const rule = activeCommentRules.find(a => matchesKeyword(a, rawText));
-
-          if (!rule) {
-            console.log(`ℹ️ Comentário de @${username} ("${rawText}") não corresponde a nenhum gatilho ativo.`);
-            continue;
-          }
-
-          console.log(`💬 Comentário capturado de @${username} | Gatilho: ${rule.keyword || '(qualquer texto)'}`);
-          if (String(rule.publicReply || '').trim() && commentId) {
-            await replyComment(commentId, rule.publicReply);
-          }
-          if (String(rule.dmText || '').trim() || (Array.isArray(rule.buttons) && rule.buttons.length > 0)) {
-            await sendDM(commentId ? { comment_id: commentId } : fromId, rule.dmText, rule.buttons || []);
-          }
-          if (rule.flowId) {
-            await sendFlowStep(fromId, rule.flowId);
-          }
+          await handleIncomingEvent({
+            type: 'comment',
+            senderId: fromId,
+            username: val.from?.username || 'Seguidor',
+            text: val.text || '',
+            commentId: String(val.id || '').trim(),
+            postId: String(val.media?.id || '').trim(),
+            eventId: val.id ? `comment:${val.id}` : ''
+          });
         } else if (change.field === 'messages' && change.value) {
-          await processIncomingMessageEvent(change.value);
+          await processMetaMessaging(change.value);
         }
       }
-
       for (const msgEvent of entry.messaging || []) {
-        await processIncomingMessageEvent(msgEvent);
+        await processMetaMessaging(msgEvent);
       }
     }
   } catch (err) {
@@ -440,151 +186,505 @@ app.post('/webhook', async (req, res) => {
   }
 });
 
-// --- API DO PAINEL ---
-app.get('/api/state', (req, res) => {
+async function processMetaMessaging(msgEvent) {
+  const senderId = String(msgEvent?.sender?.id || '').trim();
+  if (!senderId || (IG_USER_ID && senderId === IG_USER_ID)) return;
+  if (msgEvent?.message?.is_echo) return;
+
+  const isStory = Boolean(
+    msgEvent?.message?.reply_to?.story ||
+    (msgEvent?.message?.attachments || []).some(a => a.type === 'story_mention')
+  );
+
+  await handleIncomingEvent({
+    type: isStory ? 'story' : 'dm',
+    senderId,
+    text: msgEvent?.message?.text || '',
+    payload: msgEvent?.message?.quick_reply?.payload || msgEvent?.postback?.payload || '',
+    refParam: msgEvent?.referral?.ref || '',
+    eventId: msgEvent?.message?.mid ? `msg:${msgEvent.message.mid}` : ''
+  });
+}
+
+// --- PROTECTED DASHBOARD API ---
+app.get('/api/state', requireAuth, (req, res) => {
+  const active24h = getActive24hContacts();
   res.json({
+    brandName: state.brandName || 'InstaFlow',
+    username: getAuthConfig(state).username,
     tokenConnected: Boolean(META_ACCESS_TOKEN),
+    deliveryEngine: getDeliveryEngine(),
     mode: state.mode,
+    settings: state.settings,
     stats: {
       ...state.stats,
-      activeFlows: state.flows.length,
-      activeAutomations: getValidAutomationsByType('comment').length +
-        getValidAutomationsByType('story').length +
-        getValidAutomationsByType('dm').length,
-      active24hContacts: getActive24hContacts().length
+      totalContacts: state.contacts.length,
+      active24hContacts: active24h.length,
+      activeFlows: state.flows.filter(f => f.active).length,
+      totalFlows: state.flows.length
     },
-    automations: state.automations,
+    tags: state.tags,
+    customFields: state.customFields,
+    botFields: state.botFields || [],
+    growthTools: state.growthTools || [],
+    rules: state.rules || [],
     flows: state.flows,
-    contacts: getActive24hContacts()
+    keywords: state.keywords,
+    sequences: state.sequences,
+    contacts: state.contacts,
+    broadcasts: state.broadcasts,
+    logs: state.logs
   });
 });
 
-app.post('/api/mode', (req, res) => {
-  const { mode } = req.body;
+app.post('/api/mode', requireAuth, (req, res) => {
+  const { mode } = req.body || {};
   if (mode === 'simulation' || mode === 'production') {
     state.mode = mode;
+    addLog('system', `Modo alterado para ${mode === 'production' ? 'Produção' : 'Simulação'}`);
     persistState();
   }
   res.json({ mode: state.mode });
 });
 
-app.post('/api/automations', (req, res) => {
-  const body = req.body || {};
-
-  const rawType = String(body.type || body.triggerType || body.canal || '')
-    .trim()
-    .toLowerCase();
-
-  const typeMap = {
-    comment: 'comment',
-    comentario: 'comment',
-    comentário: 'comment',
-    comments: 'comment',
-    'comentário em post / reel': 'comment',
-    'comentario em post / reel': 'comment',
-    story: 'story',
-    stories: 'story',
-    'resposta a story': 'story',
-    dm: 'dm',
-    direct: 'dm',
-    mensagem: 'dm',
-    message: 'dm',
-    'mensagem direta (dm)': 'dm'
-  };
-  const type = typeMap[rawType] || rawType;
-
-  const keyword = String(
-    body.keyword ?? body.trigger ?? body.palavraChave ?? body.palavra ?? ''
-  )
-    .trim()
-    .toUpperCase();
-
-  const publicReply = String(
-    body.publicReply ?? body.public_reply ?? body.respostaPublica ?? ''
-  ).trim();
-
-  const dmText = String(
-    body.dmText ?? body.dm_text ?? body.message ?? body.text ?? body.mensagem ?? ''
-  ).trim();
-
-  const flowId = String(
-    body.flowId ?? body.flow_id ?? body.fluxoId ?? ''
-  ).trim();
-
-  const buttons = normalizeButtons(body.buttons || body.botoes || []);
-
-  if (!['comment', 'story', 'dm'].includes(type)) {
-    return res.status(400).json({
-      error: `Tipo de gatilho inválido ("${rawType}"). Use comment, story ou dm.`
-    });
+app.post('/api/settings', requireAuth, (req, res) => {
+  const b = req.body || {};
+  if (b.brandName) state.brandName = String(b.brandName).trim();
+  if (b.deliveryEngine) state.settings.deliveryEngine = b.deliveryEngine;
+  if (b.igUsername !== undefined) state.settings.igUsername = String(b.igUsername).trim().replace(/^@/, '');
+  if (b.zapier) {
+    state.settings.zapier = { ...state.settings.zapier, ...b.zapier };
   }
-
-  if (!publicReply && !dmText && !flowId && buttons.length === 0) {
-    return res.status(400).json({
-      error: 'Informe uma resposta pública, mensagem no Direct, botão ou fluxo.'
-    });
+  if (b.defaultReply) {
+    state.settings.defaultReply = { ...state.settings.defaultReply, ...b.defaultReply };
   }
-
-  const item = {
-    id: 'auto_' + Date.now(),
-    type,
-    keyword,
-    publicReply,
-    dmText,
-    flowId,
-    buttons,
-    active: body.active !== false
-  };
-
-  state.automations.unshift(item);
+  if (b.welcomeMessage) {
+    state.settings.welcomeMessage = { ...state.settings.welcomeMessage, ...b.welcomeMessage };
+  }
+  if (b.storyMentionReply) {
+    state.settings.storyMentionReply = { ...state.settings.storyMentionReply, ...b.storyMentionReply };
+  }
+  if (Array.isArray(b.conversationStarters)) {
+    state.settings.conversationStarters = b.conversationStarters.slice(0, 4);
+  }
+  if (Array.isArray(b.mainMenu)) {
+    state.settings.mainMenu = b.mainMenu.slice(0, 3);
+  }
   persistState();
-  res.json(item);
+  res.json({ ok: true, settings: state.settings, brandName: state.brandName });
 });
 
-app.delete('/api/automations/:id', (req, res) => {
-  const targetId = String(req.params.id || '').trim();
-  const beforeCount = state.automations.length;
-  state.automations = state.automations.filter(a => String(a.id) !== targetId);
-
-  if (state.automations.length === beforeCount) {
-    return res.status(404).json({ ok: false, error: 'Gatilho não encontrado.' });
-  }
-
-  persistState();
-  res.json({ ok: true, remaining: state.automations.length });
+app.post('/api/zapier/test', requireAuth, async (req, res) => {
+  const result = await sendZapierEvent('test_ping', {
+    id: 'test_user',
+    username: 'teste_instaflow',
+    firstName: 'Teste',
+    tags: ['Lead'],
+    customFields: { email: 'teste@exemplo.com' }
+  }, { message: 'Ping de teste do InstaFlow' }, req.body?.url || '');
+  res.json({ ok: true, result });
 });
 
-app.post('/api/flows', (req, res) => {
-  const flow = { id: 'flow_' + Date.now(), ...req.body };
+// --- FLOWS CRUD ---
+app.post('/api/flows', requireAuth, (req, res) => {
+  const b = req.body || {};
+  const flow = {
+    id: b.id || `flow_${Date.now()}`,
+    name: String(b.name || 'Novo Fluxo').trim(),
+    folder: String(b.folder || 'Geral').trim(),
+    active: b.active !== false,
+    updatedAt: Date.now(),
+    stats: b.stats || { runs: 0, completed: 0 },
+    triggers: Array.isArray(b.triggers) ? b.triggers : [],
+    startNodeId: b.startNodeId || 'node_start',
+    nodes: Array.isArray(b.nodes) && b.nodes.length > 0
+      ? b.nodes
+      : [
+          { id: 'node_start', type: 'start', label: 'Gatilho Inicial', x: 60, y: 120, data: {}, nextNodeId: 'node_msg_1' },
+          { id: 'node_msg_1', type: 'message', label: 'Mensagem 1', x: 340, y: 120, data: { text: 'Olá {{first_name}}!', buttons: [], quickReplies: [] }, nextNodeId: '' }
+        ]
+  };
   state.flows.unshift(flow);
   persistState();
   res.json(flow);
 });
 
-app.delete('/api/flows/:id', (req, res) => {
-  const targetId = String(req.params.id || '').trim();
-  state.flows = state.flows.filter(f => String(f.id) !== targetId);
+app.put('/api/flows/:id', requireAuth, (req, res) => {
+  const idx = state.flows.findIndex(f => f.id === req.params.id);
+  if (idx < 0) return res.status(404).json({ error: 'Fluxo não encontrado.' });
+  state.flows[idx] = {
+    ...state.flows[idx],
+    ...req.body,
+    id: state.flows[idx].id,
+    updatedAt: Date.now()
+  };
+  persistState();
+  res.json(state.flows[idx]);
+});
+
+app.post('/api/flows/:id/duplicate', requireAuth, (req, res) => {
+  const orig = state.flows.find(f => f.id === req.params.id);
+  if (!orig) return res.status(404).json({ error: 'Fluxo não encontrado.' });
+  const copy = JSON.parse(JSON.stringify(orig));
+  copy.id = `flow_${Date.now()}`;
+  copy.name = `${orig.name} (Cópia)`;
+  copy.active = false;
+  copy.updatedAt = Date.now();
+  copy.stats = { runs: 0, completed: 0 };
+  state.flows.unshift(copy);
+  persistState();
+  res.json(copy);
+});
+
+app.delete('/api/flows/:id', requireAuth, (req, res) => {
+  state.flows = state.flows.filter(f => f.id !== req.params.id);
   persistState();
   res.json({ ok: true });
 });
 
-app.post('/api/broadcast', async (req, res) => {
-  const message = String(req.body?.message || '').trim();
-  if (!message) {
-    return res.status(400).json({ error: 'Mensagem de broadcast não pode estar vazia.' });
-  }
-  const targets = getActive24hContacts();
-  if (state.mode === 'production') {
-    for (const contact of targets) {
-      await sendDM(contact.id, message);
-    }
-  } else {
-    state.stats.dmsSent += targets.length;
-    persistState();
-  }
-  res.json({ sent: targets.length, mode: state.mode });
+// --- KEYWORDS ---
+app.post('/api/keywords', requireAuth, (req, res) => {
+  const b = req.body || {};
+  const kw = {
+    id: `kw_${Date.now()}`,
+    keywords: Array.isArray(b.keywords) ? b.keywords : String(b.keywords || '').split(',').map(s => s.trim()).filter(Boolean),
+    matchType: b.matchType || 'contains',
+    channel: b.channel || 'all',
+    flowId: b.flowId || '',
+    active: b.active !== false
+  };
+  state.keywords.unshift(kw);
+  persistState();
+  res.json(kw);
 });
 
+app.put('/api/keywords/:id', requireAuth, (req, res) => {
+  const idx = state.keywords.findIndex(k => k.id === req.params.id);
+  if (idx < 0) return res.status(404).json({ error: 'Regra não encontrada.' });
+  state.keywords[idx] = { ...state.keywords[idx], ...req.body, id: state.keywords[idx].id };
+  persistState();
+  res.json(state.keywords[idx]);
+});
+
+app.delete('/api/keywords/:id', requireAuth, (req, res) => {
+  state.keywords = state.keywords.filter(k => k.id !== req.params.id);
+  persistState();
+  res.json({ ok: true });
+});
+
+// --- BOT FIELDS ---
+app.post('/api/bot-fields', requireAuth, (req, res) => {
+  const name = String(req.body?.name || '').trim();
+  const key = String(req.body?.key || name.toLowerCase().replace(/[^a-z0-9_]/g, '_')).trim();
+  const value = String(req.body?.value || '').trim();
+  if (!name || !key) return res.status(400).json({ error: 'Nome e chave obrigatórios.' });
+  const bf = { id: `bf_${Date.now()}`, name, key, value };
+  state.botFields = state.botFields || [];
+  state.botFields.push(bf);
+  persistState();
+  res.json(bf);
+});
+
+app.delete('/api/bot-fields/:id', requireAuth, (req, res) => {
+  state.botFields = (state.botFields || []).filter(b => b.id !== req.params.id);
+  persistState();
+  res.json({ ok: true });
+});
+
+// --- GROWTH TOOLS (REF URLS) ---
+app.post('/api/growth-tools', requireAuth, (req, res) => {
+  const b = req.body || {};
+  const name = String(b.name || 'Link Ref Instagram').trim();
+  const refParam = String(b.refParam || `ref_${Date.now()}`).trim().replace(/[^a-zA-Z0-9_-]/g, '');
+  const gt = { id: `gt_${Date.now()}`, name, type: 'ref_url', refParam, flowId: b.flowId || '', clicks: 0, active: true };
+  state.growthTools = state.growthTools || [];
+  state.growthTools.unshift(gt);
+  persistState();
+  res.json(gt);
+});
+
+app.delete('/api/growth-tools/:id', requireAuth, (req, res) => {
+  state.growthTools = (state.growthTools || []).filter(g => g.id !== req.params.id);
+  persistState();
+  res.json({ ok: true });
+});
+
+// --- AUTOMATION RULES ---
+app.post('/api/rules', requireAuth, (req, res) => {
+  const b = req.body || {};
+  const rule = {
+    id: `rule_${Date.now()}`,
+    name: String(b.name || 'Nova Regra').trim(),
+    trigger: b.trigger || 'tag_added',
+    triggerValue: String(b.triggerValue || '').trim(),
+    actionType: b.actionType || 'start_flow',
+    actionValue: String(b.actionValue || '').trim(),
+    active: b.active !== false
+  };
+  state.rules = state.rules || [];
+  state.rules.unshift(rule);
+  persistState();
+  res.json(rule);
+});
+
+app.put('/api/rules/:id', requireAuth, (req, res) => {
+  const idx = (state.rules || []).findIndex(r => r.id === req.params.id);
+  if (idx < 0) return res.status(404).json({ error: 'Regra não encontrada.' });
+  state.rules[idx] = { ...state.rules[idx], ...req.body, id: state.rules[idx].id };
+  persistState();
+  res.json(state.rules[idx]);
+});
+
+app.delete('/api/rules/:id', requireAuth, (req, res) => {
+  state.rules = (state.rules || []).filter(r => r.id !== req.params.id);
+  persistState();
+  res.json({ ok: true });
+});
+
+// --- SEQUENCES ---
+app.post('/api/sequences', requireAuth, (req, res) => {
+  const b = req.body || {};
+  const seq = {
+    id: `seq_${Date.now()}`,
+    name: String(b.name || 'Nova Sequência').trim(),
+    active: b.active !== false,
+    steps: Array.isArray(b.steps) ? b.steps : []
+  };
+  state.sequences.unshift(seq);
+  persistState();
+  res.json(seq);
+});
+
+app.put('/api/sequences/:id', requireAuth, (req, res) => {
+  const idx = state.sequences.findIndex(s => s.id === req.params.id);
+  if (idx < 0) return res.status(404).json({ error: 'Sequência não encontrada.' });
+  state.sequences[idx] = { ...state.sequences[idx], ...req.body, id: state.sequences[idx].id };
+  persistState();
+  res.json(state.sequences[idx]);
+});
+
+app.delete('/api/sequences/:id', requireAuth, (req, res) => {
+  state.sequences = state.sequences.filter(s => s.id !== req.params.id);
+  persistState();
+  res.json({ ok: true });
+});
+
+// --- TAGS & CUSTOM FIELDS ---
+app.post('/api/tags', requireAuth, (req, res) => {
+  const name = String(req.body?.name || '').trim();
+  if (!name) return res.status(400).json({ error: 'Nome da tag obrigatório.' });
+  const tag = { id: `tag_${Date.now()}`, name, color: req.body?.color || '#6366f1' };
+  state.tags.push(tag);
+  persistState();
+  res.json(tag);
+});
+
+app.delete('/api/tags/:id', requireAuth, (req, res) => {
+  state.tags = state.tags.filter(t => t.id !== req.params.id);
+  persistState();
+  res.json({ ok: true });
+});
+
+app.post('/api/custom-fields', requireAuth, (req, res) => {
+  const name = String(req.body?.name || '').trim();
+  const key = String(req.body?.key || name.toLowerCase().replace(/[^a-z0-9_]/g, '_')).trim();
+  if (!name || !key) return res.status(400).json({ error: 'Nome e chave obrigatórios.' });
+  const cf = { id: `cf_${Date.now()}`, name, key, type: req.body?.type || 'text', description: req.body?.description || '' };
+  state.customFields.push(cf);
+  persistState();
+  res.json(cf);
+});
+
+app.delete('/api/custom-fields/:id', requireAuth, (req, res) => {
+  state.customFields = state.customFields.filter(c => c.id !== req.params.id);
+  persistState();
+  res.json({ ok: true });
+});
+
+// --- CONTACTS & LIVE CHAT ---
+app.post('/api/contacts', requireAuth, (req, res) => {
+  const b = req.body || {};
+  const id = String(b.id || `manual_${Date.now()}`).trim();
+  const { contact } = upsertContact(id, {
+    username: b.username || 'Novo Contato',
+    firstName: b.firstName || b.username || 'Novo',
+    source: 'manual'
+  });
+  res.json(contact);
+});
+
+app.post('/api/contacts/:id/tags', requireAuth, (req, res) => {
+  const contact = state.contacts.find(c => c.id === req.params.id);
+  if (!contact) return res.status(404).json({ error: 'Contato não encontrado.' });
+  const { tag, action } = req.body || {};
+  if (action === 'remove') {
+    contact.tags = contact.tags.filter(t => t !== tag);
+  } else if (tag && !contact.tags.includes(tag)) {
+    contact.tags.push(tag);
+  }
+  persistState();
+  res.json(contact);
+});
+
+app.post('/api/contacts/:id/fields', requireAuth, (req, res) => {
+  const contact = state.contacts.find(c => c.id === req.params.id);
+  if (!contact) return res.status(404).json({ error: 'Contato não encontrado.' });
+  contact.customFields = { ...contact.customFields, ...(req.body?.fields || {}) };
+  persistState();
+  res.json(contact);
+});
+
+app.post('/api/contacts/:id/pause', requireAuth, (req, res) => {
+  const contact = state.contacts.find(c => c.id === req.params.id);
+  if (!contact) return res.status(404).json({ error: 'Contato não encontrado.' });
+  contact.botPaused = Boolean(req.body?.paused);
+  persistState();
+  res.json(contact);
+});
+
+app.post('/api/contacts/:id/message', requireAuth, async (req, res) => {
+  const contact = state.contacts.find(c => c.id === req.params.id);
+  if (!contact) return res.status(404).json({ error: 'Contato não encontrado.' });
+  const { text, flowId, mediaUrl } = req.body || {};
+  if (flowId) {
+    await executeFlow(contact, flowId, '', { isHumanAgent: true });
+  } else if (text || mediaUrl) {
+    await sendOutboundDM(contact, { text: text || '', mediaUrl: mediaUrl || '', mediaType: mediaUrl ? 'image' : 'none' }, { isHumanAgent: true });
+  }
+  res.json(contact);
+});
+
+app.post('/api/contacts/:id/status', requireAuth, (req, res) => {
+  const contact = state.contacts.find(c => c.id === req.params.id);
+  if (!contact) return res.status(404).json({ error: 'Contato não encontrado.' });
+  contact.chatStatus = req.body?.status === 'closed' ? 'closed' : 'open';
+  persistState();
+  res.json(contact);
+});
+
+app.post('/api/contacts/:id/notes', requireAuth, (req, res) => {
+  const contact = state.contacts.find(c => c.id === req.params.id);
+  if (!contact) return res.status(404).json({ error: 'Contato não encontrado.' });
+  const text = String(req.body?.text || '').trim();
+  if (!text) return res.status(400).json({ error: 'Nota vazia.' });
+  contact.notes = contact.notes || [];
+  contact.notes.unshift({ id: `note_${Date.now()}`, text, timestamp: Date.now() });
+  persistState();
+  res.json(contact);
+});
+
+app.post('/api/contacts/bulk', requireAuth, (req, res) => {
+  const { contactIds = [], action, value } = req.body || {};
+  const targets = state.contacts.filter(c => contactIds.includes(c.id));
+  if (action === 'delete') {
+    state.contacts = state.contacts.filter(c => !contactIds.includes(c.id));
+  } else {
+    for (const c of targets) {
+      if (action === 'add_tag' && value && !c.tags.includes(value)) c.tags.push(value);
+      if (action === 'remove_tag' && value) c.tags = c.tags.filter(t => t !== value);
+    }
+  }
+  persistState();
+  res.json({ ok: true, affected: targets.length });
+});
+
+app.delete('/api/contacts/:id', requireAuth, (req, res) => {
+  state.contacts = state.contacts.filter(c => c.id !== req.params.id);
+  persistState();
+  res.json({ ok: true });
+});
+
+// --- BROADCAST ---
+app.post('/api/broadcast', requireAuth, async (req, res) => {
+  const { name, message, flowId, tagFilter, mediaUrl, scheduledAt } = req.body || {};
+  if (!message && !flowId && !mediaUrl) {
+    return res.status(400).json({ error: 'Informe uma mensagem, imagem ou selecione um fluxo.' });
+  }
+  let targets = getActive24hContacts();
+  if (tagFilter) {
+    targets = targets.filter(c => (c.tags || []).includes(tagFilter));
+  }
+
+  const schedTs = scheduledAt ? new Date(scheduledAt).getTime() : 0;
+  if (schedTs && schedTs > Date.now()) {
+    const record = {
+      id: `bc_${Date.now()}`,
+      name: name || 'Disparo Agendado',
+      message: message || '',
+      mediaUrl: mediaUrl || '',
+      flowId: flowId || '',
+      tagFilter: tagFilter || '',
+      sentCount: targets.length,
+      status: 'scheduled',
+      scheduledAt: schedTs,
+      mode: state.mode,
+      createdAt: Date.now()
+    };
+    state.broadcasts.unshift(record);
+    persistState();
+    return res.json({ scheduled: true, sent: targets.length, mode: state.mode, record });
+  }
+
+  for (const contact of targets) {
+    if (flowId) {
+      await executeFlow(contact, flowId, '', {});
+    } else {
+      await sendOutboundDM(contact, { text: message || '', mediaUrl: mediaUrl || '', mediaType: mediaUrl ? 'image' : 'none' }, {});
+    }
+  }
+  state.stats.broadcastsSent = (state.stats.broadcastsSent || 0) + 1;
+  const record = {
+    id: `bc_${Date.now()}`,
+    name: name || 'Disparo em Massa',
+    message: message || '',
+    mediaUrl: mediaUrl || '',
+    flowId: flowId || '',
+    tagFilter: tagFilter || '',
+    sentCount: targets.length,
+    status: 'sent',
+    mode: state.mode,
+    createdAt: Date.now()
+  };
+  state.broadcasts.unshift(record);
+  persistState();
+  res.json({ sent: targets.length, mode: state.mode, record });
+});
+
+// --- SIMULATOR ---
+app.post('/api/simulate', requireAuth, async (req, res) => {
+  const result = await handleIncomingEvent({
+    ...(req.body || {}),
+    simulate: true
+  });
+  res.json(result);
+});
+
+// --- BACKUP ---
+app.get('/api/backup', requireAuth, (req, res) => {
+  const safe = { ...state, auth: { username: state.auth.username } };
+  res.setHeader('Content-Disposition', 'attachment; filename="instaflow-backup.json"');
+  res.json(safe);
+});
+
+app.post('/api/backup/restore', requireAuth, (req, res) => {
+  const b = req.body;
+  if (!b || !Array.isArray(b.flows)) {
+    return res.status(400).json({ error: 'Arquivo de backup inválido.' });
+  }
+  state.flows = b.flows;
+  if (Array.isArray(b.tags)) state.tags = b.tags;
+  if (Array.isArray(b.customFields)) state.customFields = b.customFields;
+  if (Array.isArray(b.botFields)) state.botFields = b.botFields;
+  if (Array.isArray(b.growthTools)) state.growthTools = b.growthTools;
+  if (Array.isArray(b.rules)) state.rules = b.rules;
+  if (Array.isArray(b.keywords)) state.keywords = b.keywords;
+  if (Array.isArray(b.sequences)) state.sequences = b.sequences;
+  persistState();
+  res.json({ ok: true });
+});
+
+startSequenceScheduler();
+
 app.listen(PORT, () => {
-  console.log(`🚀 InstaFlow Studio rodando na porta ${PORT} | Modo: ${state.mode} | Gatilhos carregados: ${state.automations.length}`);
+  console.log(`🚀 ${state.brandName} rodando na porta ${PORT} | Modo: ${state.mode} | Motor: ${getDeliveryEngine()}`);
 });
